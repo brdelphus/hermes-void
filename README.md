@@ -208,6 +208,13 @@ install, so a slim image without them ships no browser at all:
 - `obscura` + `obscura-worker` — Rust stealth headless, the one that walks
   through WAFs (`--stealth`).
 
+Skills: the repo's `skills/` tree (`docker-ops`, `hermes-skill-audit`,
+`k3s-ops`, `void-linux-ops`) is copied into the image at
+`/opt/hermes/skills-seed`, and the chart's `prepare` init container installs it
+into every profile's skills directory on each start (`bootstrap.installSkills`,
+on by default). The image owns those skills, so they follow an image upgrade;
+anything else in the skills directory is left alone.
+
 The X11 client libraries are in the image on purpose: some agent tools (a
 headless browser driver) refuse to start without `libX11.so.6`.
 
