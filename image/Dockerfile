@@ -119,6 +119,16 @@ RUN set -eux; \
 # Without `messaging` the gateway boots and then logs "API Server: aiohttp not
 # installed", no adapter starts and the readiness probe never passes.
 #
+# The PM closure (pm install) is baked here, while the checkout still sits on the
+# runtime path (/opt/data/hermes/src) so the install key matches: the tool
+# closure (ffmpeg, node, pnpm, ripgrep, chromium, cua-driver) and the isolated
+# venv for the `web` extra the dashboard needs. Without it a pod start built that
+# environment itself — a download and a compile in the middle of boot, in whatever
+# architecture the pod happened to run. `--extra` alone does not install the tool
+# closure and then refuses to sync ("tools not on PATH before venv sync"), so
+# `--tools-only` runs first. The tree is parked in /opt/hermes/seed-installs and
+# the init container copies it onto an empty volume.
+#
 # Hermes comes from the upstream git repository instead of a source snapshot:
 # the tree keeps its .git, so the install reports `Install method: git` and
 # `hermes update` runs inside the pod. The build happens on the path the volume
@@ -133,9 +143,13 @@ RUN set -eux; \
     cd /opt/data/hermes/src; \
     uv sync --frozen --no-dev --link-mode=copy --extra firecrawl --extra messaging --extra uvloop; \
     rm -rf /opt/uv-cache; \
+    HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --tools-only; \
+    HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --extra web; \
     mkdir -p /opt/hermes; \
     mv /opt/data/hermes /opt/hermes/seed; \
     uname -m > /opt/hermes/seed/ARCH; \
+    mv /opt/data/installs /opt/hermes/seed-installs; \
+    uname -m > /opt/hermes/seed-installs/ARCH; \
     mkdir -p /opt/data
 
 # Web dashboard (SPA) compiled into the image so `hermes dashboard` serves it
