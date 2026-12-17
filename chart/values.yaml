@@ -47,11 +47,16 @@ bootstrap:
     - messaging
     - uvloop
     - mcp
-  # `hermes pm install --extra <name>`; `web` is the isolated venv the dashboard
-  # needs. The tool closure (tools-only) is always installed first.
+  # `hermes pm install --extra <name>`; the tool closure (tools-only) is always
+  # installed first. `web` is the isolated venv the dashboard serves from, `mcp`
+  # is the SDK the stdio MCP servers are spoken to with, and `firecrawl` is the
+  # SDK the configured web backend imports. The agent process boots from this PM
+  # environment, not from the checkout's .venv, so an extra the agent needs at
+  # runtime has to be listed here even when uvExtras already carries it.
   pmExtras:
     - web
     - mcp
+    - firecrawl
   buildDashboard: true
   # Skills built into the image (/opt/hermes/skills-seed, the repo's skills/
   # tree). Copied into every profile's skills directory on each start, so the

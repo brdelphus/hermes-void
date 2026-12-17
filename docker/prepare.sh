@@ -15,7 +15,7 @@ UV_EXTRAS="${UV_EXTRAS:---extra firecrawl --extra messaging --extra uvloop --ext
 # `hermes pm install --extra <name>`; the venv the gateway runs from is the PM
 # environment, so an extra is only usable from the session once PM installs it
 # here (an extra in UV_EXTRAS alone is invisible to the running agent).
-PM_EXTRAS="${PM_EXTRAS:---extra web --extra mcp}"
+PM_EXTRAS="${PM_EXTRAS:---extra web --extra mcp --extra firecrawl}"
 HY_PLUGIN_REPO="${HY_PLUGIN_REPO:-brdelphus/Hy-Memory}"
 HY_PLUGIN_REF="${HY_PLUGIN_REF:-d8138b501a755f662a024f7e8eb879613eabf1d3}"
 HY_PLUGIN_PATH="${HY_PLUGIN_PATH:-plugins/hermes/hy_memory}"

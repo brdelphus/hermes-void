@@ -444,7 +444,10 @@ Two things make this work, and both are defaults:
   `hermes mcp test` can succeed while a session reports *"the 'mcp' Python SDK
   is not installed"*. The prepare step reconciles `pmExtras` against
   `hermes pm status` on every start, so upgrading a release lands the extra on
-  an existing volume.
+  an existing volume. The same rule sends `firecrawl` (the SDK the default web
+  backend imports) into `pmExtras`: without it every `web_extract` logs
+  *"backend 'firecrawl' failed … not installed"* and limps along on the keyless
+  fallback instead of using the SDK.
 - the gateway connects the servers at start (`MCP tool discovery finished for
   profile 'default'`). A server that failed to connect is *parked* for the life
   of that process — after installing the SDK, restart the pod instead of waiting

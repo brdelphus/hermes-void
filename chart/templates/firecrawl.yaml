@@ -52,6 +52,42 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: firecrawl-api
     spec:
+      initContainers:
+        - name: wait-for-deps
+          image: {{ .Values.firecrawl.api.image }}
+          imagePullPolicy: IfNotPresent
+          # The api forks its workers at boot and a missing database kills the
+          # whole process, so a cold start crash-loops until the retry backoff
+          # happens to land after postgres is listening. Hold the api back until
+          # the three services it talks to on startup accept connections.
+          command: ["node", "-e"]
+          args:
+            - |
+              const net = require('net');
+              const deps = [['{{ $fc }}-postgres', 5432], ['{{ $fc }}-redis', 6379], ['{{ $fc }}-rabbitmq', 5672]];
+              const probe = (host, port) => new Promise((resolve) => {
+                const sock = net.connect({ host, port });
+                sock.setTimeout(3000);
+                sock.on('connect', () => { sock.destroy(); resolve(true); });
+                sock.on('timeout', () => { sock.destroy(); resolve(false); });
+                sock.on('error', () => { sock.destroy(); resolve(false); });
+              });
+              (async () => {
+                for (;;) {
+                  const up = await Promise.all(deps.map(([h, p]) => probe(h, p)));
+                  if (up.every(Boolean)) { console.log('wait-for-deps: ok'); return; }
+                  await new Promise((r) => setTimeout(r, 3000));
+                }
+              })().catch(() => process.exit(1));
+          # Only waits: keep it off the api's own footprint so an init request
+          # never raises the pod's effective reservation.
+          resources:
+            limits:
+              cpu: 100m
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
       containers:
         - name: api
           image: {{ .Values.firecrawl.api.image }}

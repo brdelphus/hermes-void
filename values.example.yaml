@@ -22,8 +22,8 @@ image:
 bootstrap:
   repo: https://github.com/NousResearch/hermes-agent.git
   ref: v1.0.6
-  uvExtras: [firecrawl, messaging, uvloop]
-  pmExtras: [web]
+  uvExtras: [firecrawl, messaging, uvloop, mcp]
+  pmExtras: [web, mcp, firecrawl]
   buildDashboard: true
   # Copy the skills built into the image (/opt/hermes/skills-seed) into every
   # profile's skills directory on each start. The image owns those names, so
