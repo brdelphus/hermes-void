@@ -85,6 +85,24 @@ What the chart gives you:
 - **All PVCs are retained**: `helm.sh/resource-policy: keep` plus a StorageClass
   whose PVs are `Retain` (the default `Delete` policy drops the PV, and the data
   with it, when the PVC is deleted).
+- **Publishing the live config back to a ConfigMap** (`configPublish.enabled`).
+  A ConfigMap mount is always read-only and Hermes rewrites its own
+  `config.yaml`, so the chart can only seed it. With publishing on, a
+  `config-publisher` sidecar watches the writable file, replaces every value the
+  pod got from its Secret with a `${VAR}` reference (Hermes expands those on
+  load) and writes the result to a ConfigMap the pod owns, named
+  `<fullname>-config-live[-<profile>]` — never the Helm-rendered seed, so an
+  upgrade cannot reset what the agent configured. It fails closed: a leaf whose
+  name looks like a credential and still holds a literal aborts the publication
+  and logs the key (`configPublish.allowLiteralKeys` allows non-secret
+  placeholders). The sidecar gets `create`/`get`/`patch` on that one ConfigMap
+  and nothing else; credentials stay in the Secret.
+
+      helm upgrade hermes ./chart -n hermes-agent --reuse-values \
+        --set configPublish.enabled=true
+      kubectl -n hermes-agent exec deploy/hermes-hermes-void -c hermes -- \
+        hermes config set agent.max_turns 200
+      kubectl -n hermes-agent get cm hermes-hermes-void-config-live -o yaml
 - **Multi-profile**: `profiles` is a map. `default` is the root profile; every
   other key becomes `/opt/data/profiles/<name>` and the gateway multiplexes them
   in one process (`gateway.multiplex_profiles: true`). Named profiles read

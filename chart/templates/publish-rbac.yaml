@@ -1,0 +1,41 @@
+{{- if and .Values.configPublish.enabled .Values.configPublish.rbac.create }}
+{{/*
+The config-publisher sidecar writes to a ConfigMap the chart does not render, so
+the ServiceAccount needs create + get + patch on it. `create` cannot be scoped by
+resourceNames (the API has no name at request time); get and patch are. Nothing
+here grants access to Secrets — the pod only ever reads them through its own
+environment.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "hermes-void.fullname" . }}-config-publish
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames:
+      {{- range $name, $p := .Values.profiles }}
+      - {{ include "hermes-void.publishedConfigMapName" (dict "root" $ "name" $name) }}
+      {{- end }}
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "hermes-void.fullname" . }}-config-publish
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "hermes-void.fullname" . }}-config-publish
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "hermes-void.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

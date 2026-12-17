@@ -95,6 +95,34 @@ Args: dict "root" $ "name" <profile>
 {{- printf "%s-bootstrap" (include "hermes-void.fullname" .) -}}
 {{- end -}}
 
+{{/*
+ConfigMap the config-publisher sidecar writes the sanitized live config into.
+The chart does not render this object on purpose: it is owned by the pod, so
+`helm upgrade` cannot reset it to the chart's seed. Args: dict "root" $ "name" <profile>
+*/}}
+{{- define "hermes-void.publishedConfigMapName" -}}
+{{- $base := default (printf "%s-config-live" (include "hermes-void.fullname" .root)) .root.Values.configPublish.configMapName -}}
+{{- if eq .name "default" -}}
+{{- $base -}}
+{{- else -}}
+{{- printf "%s-%s" $base .name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Where a profile's live config.yaml lands inside the publisher sidecar.
+Args: dict "root" $ "name" <profile>
+*/}}
+{{- define "hermes-void.publishConfigPath" -}}
+{{- if .root.Values.configPersistence.enabled -}}
+{{- printf "/config/%s/config.yaml" .name -}}
+{{- else if eq .name "default" -}}
+{{- printf "/data/config.yaml" -}}
+{{- else -}}
+{{- printf "/data/profiles/%s/config.yaml" .name -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Hermes home inside the container for a profile. Args: dict "name" <profile> */}}
 {{- define "hermes-void.profileHome" -}}
 {{- if eq .name "default" -}}
@@ -126,5 +154,5 @@ config/soul/secret, image tag, args, secrets and the skills volume settings.
 {{- range $name, $p := .Values.profiles -}}
 {{- $_ := set $profiles $name (printf "%s|%s|%s|%s" (default "" $p.config) (default "" $p.soul) (default "" $p.existingSecret) (toString $p.reseed)) -}}
 {{- end -}}
-{{- printf "%s|%s|%s|%s|%s|%s" (toJson $profiles) .Values.image.tag (toString .Values.args) (toString .Values.secrets) (toJson .Values.skillsPersistence) (toJson .Values.configPersistence) | sha256sum -}}
+{{- printf "%s|%s|%s|%s|%s|%s|%s" (toJson $profiles) .Values.image.tag (toString .Values.args) (toString .Values.secrets) (toJson .Values.skillsPersistence) (toJson .Values.configPersistence) (toJson .Values.configPublish) | sha256sum -}}
 {{- end -}}

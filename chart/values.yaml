@@ -93,6 +93,39 @@ extraVolumeMounts: []
 # local services the agent talks to over 127.0.0.1 — see values.example.yaml.
 sidecars: []
 
+# Publish the pod's live config.yaml back to a ConfigMap.
+#
+# Hermes rewrites its own config (schema migrations, `hermes config set`, the
+# multiplex flag), so the chart only seeds the file from a ConfigMap and the
+# writable copy lives on the config volume. Turning this on adds a sidecar that
+# watches that file, strips every value the pod received from its Secret — the
+# leaf becomes a `${VAR}` reference, which Hermes expands on load — and writes
+# the rest to a ConfigMap the pod owns. The Helm-rendered seed is never touched,
+# so an upgrade cannot reset what the agent configured.
+#
+# The sanitizing fails closed: a leaf whose name looks like a credential and
+# still holds a literal aborts the publication (nothing is written) with a log
+# naming the key, instead of copying a credential into a ConfigMap.
+configPublish:
+  enabled: false
+  # Base ConfigMap name. Default: <fullname>-config-live (named profiles publish
+  # to <base>-<profile>).
+  configMapName: ""
+  intervalSeconds: 30
+  # Leaf names that may stay literal even though their name looks like a
+  # credential (comma separated) — for placeholders such as not-needed.
+  allowLiteralKeys: ""
+  rbac:
+    # Role + RoleBinding for the pod's ServiceAccount: create/patch on the
+    # published ConfigMap only. No access to secrets.
+    create: true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
 # Data volume: Hermes git checkout, state.db, sessions, memories, auth, logs.
 persistence:
   enabled: true

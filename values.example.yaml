@@ -12,6 +12,15 @@ image:
 # Secrets injected as env into the default profile (envFrom). One key per
 # Hermes credential, e.g. API_SERVER_KEY (>=16 chars) — the API server platform
 # is only enabled when it is present.
+# Publish the pod's live config.yaml back to a ConfigMap (see README).
+# The sidecar strips the values that come from the Secret into ${VAR} refs and
+# writes the rest to <fullname>-config-live, a ConfigMap the pod owns.
+configPublish:
+  enabled: true
+  # configMapName: hermes-hermes-void-config-live
+  intervalSeconds: 30
+  # allowLiteralKeys: not-needed
+
 existingSecrets:
   - hermes-void-env
 

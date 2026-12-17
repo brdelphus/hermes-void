@@ -121,3 +121,10 @@ data:
       fi
     {{- end }}
     fi
+
+{{- if .Values.configPublish.enabled }}
+  # Sidecar script: publishes the live config.yaml back into a ConfigMap with the
+  # values that come from the Secret replaced by ${VAR} references.
+  config-publish.py: |
+{{ .Files.Get "files/config-publish.py" | indent 4 }}
+{{- end }}
