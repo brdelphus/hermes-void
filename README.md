@@ -1,6 +1,6 @@
-> This project exists so you can run a **decent, actually working agent on
-> Kubernetes** — from one `helm install` you get the agent, the backends it
-> needs, and the way in from your phone.
+> Built so that a **complete, working Hermes agent runs on Kubernetes**: one
+> `helm install` brings up the agent, the backends it depends on, and a way to
+> reach it from your phone.
 
 # hermes-void
 
