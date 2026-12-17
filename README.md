@@ -76,7 +76,8 @@ What the chart gives you:
   start after the split, an empty `/skills/<profile>` inherits the skills from
   the old location on the data volume.
 - **All PVCs are retained**: `helm.sh/resource-policy: keep` plus a StorageClass
-  whose PVs are `Retain` (e.g. `local-path-retain`).
+  whose PVs are `Retain` (the default `Delete` policy drops the PV, and the data
+  with it, when the PVC is deleted).
 - **Multi-profile**: `profiles` is a map. `default` is the root profile; every
   other key becomes `/opt/data/profiles/<name>` and the gateway multiplexes them
   in one process (`gateway.multiplex_profiles: true`). Named profiles read

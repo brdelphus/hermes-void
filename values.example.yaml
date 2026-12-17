@@ -41,24 +41,25 @@ extraEnv:
 
 # Data volume (git checkout, state.db, sessions, memories), config volume
 # (config.yaml per profile) and skills volume (one subdir per profile).
-# `keep: true` adds helm.sh/resource-policy: keep; use a StorageClass whose
-# PVs are Retain (e.g. local-path-retain) so deleting the PVC keeps the data.
+# `keep: true` adds helm.sh/resource-policy: keep (helm uninstall leaves the
+# PVC); pick a storageClass whose PVs are Retain so deleting the PVC keeps the
+# data too.
 persistence:
   enabled: true
   size: 5Gi
-  storageClass: local-path-retain
+  storageClass: ""
   keep: true
 
 configPersistence:
   enabled: true
   size: 1Gi
-  storageClass: local-path-retain
+  storageClass: ""
   keep: true
 
 skillsPersistence:
   enabled: true
   size: 2Gi
-  storageClass: local-path-retain
+  storageClass: ""
   keep: true
 
 apiServer:

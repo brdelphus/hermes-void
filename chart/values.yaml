@@ -99,9 +99,9 @@ persistence:
   existingClaim: ""
   size: 5Gi
   accessMode: ReadWriteOnce
-  # Empty = the cluster default StorageClass. For a k3s local-path cluster use
-  # a Retain variant (e.g. local-path-retain): plain local-path deletes the PV
-  # when the PVC goes, and the agent's memory goes with it.
+  # Empty = the cluster default StorageClass. Prefer a class whose PVs are
+  # Retain: with a Delete reclaim policy the PV (and the agent's memory or
+  # config) is gone as soon as the PVC is deleted.
   storageClass: ""
   annotations: {}
   # helm.sh/resource-policy: keep — `helm uninstall` leaves the PVC behind.
