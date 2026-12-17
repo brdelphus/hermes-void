@@ -242,6 +242,10 @@ with working web extraction and recall. Turn any of them off (`enabled: false`)
 and the chart renders nothing for it; point the agent at a stack that already
 exists in the namespace instead.
 
+Every image the chart runs is pinned to a version (`firecrawl:2.11.974` and the
+matching `sha-…` playwright/postgres builds, `ollama/ollama:0.40.23`) — nothing
+follows `:latest`, so an upgrade is always a deliberate edit.
+
 `firecrawl:` deploys the self-hosted Firecrawl stack: `api`
 (`node dist/src/harness.js --start-docker`, port 3002), `playwright-service`,
 `redis`, `rabbitmq` and a `nuq-postgres` StatefulSet with its own PVC. Every

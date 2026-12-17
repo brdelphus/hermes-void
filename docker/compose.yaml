@@ -14,7 +14,7 @@
 name: hermes
 
 x-image: &image ${HERMES_IMAGE:-ghcr.io/brdelphus/hermes-void:v1.0.6-void9}
-x-ollama-image: &ollama_image ${OLLAMA_IMAGE:-ollama/ollama:latest}
+x-ollama-image: &ollama_image ${OLLAMA_IMAGE:-ollama/ollama:0.40.23}
 x-restart: &restart unless-stopped
 
 services:
@@ -139,7 +139,7 @@ services:
 
   # Web extraction: the self-hosted Firecrawl stack.
   firecrawl-api:
-    image: ${FIRECRAWL_API_IMAGE:-ghcr.io/firecrawl/firecrawl:latest}
+    image: ${FIRECRAWL_API_IMAGE:-ghcr.io/firecrawl/firecrawl:2.11.974}
     command: ["node", "dist/src/harness.js", "--start-docker"]
     environment:
       REDIS_URL: redis://firecrawl-redis:6379
@@ -169,7 +169,7 @@ services:
     restart: *restart
 
   firecrawl-playwright:
-    image: ${FIRECRAWL_PLAYWRIGHT_IMAGE:-ghcr.io/firecrawl/playwright-service:latest}
+    image: ${FIRECRAWL_PLAYWRIGHT_IMAGE:-ghcr.io/firecrawl/playwright-service:sha-2728749372ee}
     environment:
       PORT: "3000"
       MAX_CONCURRENT_PAGES: "${MAX_CONCURRENT_PAGES:-10}"
@@ -192,7 +192,7 @@ services:
     restart: *restart
 
   firecrawl-postgres:
-    image: ${FIRECRAWL_POSTGRES_IMAGE:-ghcr.io/firecrawl/nuq-postgres:latest}
+    image: ${FIRECRAWL_POSTGRES_IMAGE:-ghcr.io/firecrawl/nuq-postgres:sha-9b966a6b56c0}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hermes}

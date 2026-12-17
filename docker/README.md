@@ -54,11 +54,16 @@ reverse proxy in front if you need that.
 - **firecrawl-api / -playwright / -redis / -rabbitmq / -postgres** — the
   self-hosted web extraction stack, reachable by the agent as
   `http://firecrawl-api:3002` through `FIRECRAWL_API_URL`.
-  Note: the `:latest` Firecrawl image rejects two request-body keys Hermes'
-  provider still sends (`storeInCache`, `maxAge`), so `web_extract` logs an
-  `unrecognized_keys` warning and the call is served by the fallback path
-  instead. Pin `FIRECRAWL_API_IMAGE` to a build whose `/v2/scrape` accepts that
-  body if you want the warning gone.
+  Note: the pinned Firecrawl build (`2.11.974`) rejects two request-body keys
+  Hermes' provider still sends (`storeInCache`, `maxAge`), so `web_extract` logs
+  an `unrecognized_keys` warning and the call is served by the fallback path
+  instead. The scrape still returns; bump `FIRECRAWL_API_IMAGE` when upstream
+  accepts that body.
+
+Every third-party image is pinned to a version tag, the same way the Hermes ref
+is (Firecrawl `2.11.974` + its `sha-…` playwright/postgres builds, Ollama
+`0.40.23`). Nothing tracks `:latest`; moving one is a deliberate edit in
+`compose.yaml` or `.env`.
 
 Anything you do not want can go: delete the service from `compose.yaml` and the
 variable that points at it in `.env` (for example, drop `ollama` + `ollama-pull`
