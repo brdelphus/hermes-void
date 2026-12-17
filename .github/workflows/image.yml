@@ -9,6 +9,9 @@ on:
       hermes_ref:
         description: 'hermes-agent git ref to bake in (default: tag without -voidN)'
         required: false
+      tag:
+        description: 'image tag to publish (default: the git ref name)'
+        required: false
 
 permissions:
   contents: read
@@ -24,11 +27,13 @@ jobs:
         id: meta
         env:
           HERMES_REF_INPUT: ${{ inputs.hermes_ref }}
+          TAG_INPUT: ${{ inputs.tag }}
         run: |
           set -eu
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           echo "image=ghcr.io/${owner}/hermes-void" >> "$GITHUB_OUTPUT"
-          tag="${GITHUB_REF_NAME}"
+          tag="${TAG_INPUT}"
+          [ -n "$tag" ] || tag="${GITHUB_REF_NAME}"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           ref="${HERMES_REF_INPUT}"
           [ -n "$ref" ] || ref="${tag%%-void*}"
@@ -54,15 +59,46 @@ jobs:
           done
           cp image/Dockerfile image/entrypoint.sh image/hermes-run.sh build-ctx/
 
-      - name: Build and push (linux/amd64, linux/arm64)
-        uses: docker/build-push-action@v6
-        with:
-          context: build-ctx
-          file: build-ctx/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
-            ${{ steps.meta.outputs.image }}:latest
-          build-args: |
-            HERMES_REF=${{ steps.meta.outputs.hermes_ref }}
+      # One buildx invocation per architecture, with TARGETARCH passed
+      # explicitly. A single `--platform linux/amd64,linux/arm64` build let the
+      # Dockerfile's `ARG TARGETARCH=arm64` default win, so the manifest labelled
+      # linux/amd64 carried the aarch64 rootfs and binaries. Passing the value
+      # makes each image's architecture independent of buildkit's predefined
+      # args, and the Dockerfile asserts it right after unpacking the ROOTFS —
+      # a mix-up fails the build instead of shipping.
+      - name: Build and push each architecture
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          HERMES_REF: ${{ steps.meta.outputs.hermes_ref }}
+        run: |
+          set -eu
+          : > digests.txt
+          for arch in amd64 arm64; do
+            echo "==> linux/${arch}"
+            docker buildx build \
+              --platform "linux/${arch}" \
+              --build-arg "TARGETARCH=${arch}" \
+              --build-arg "HERMES_REF=${HERMES_REF}" \
+              --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "meta-${arch}.json" \
+              build-ctx
+            digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "meta-${arch}.json")"
+            echo "${arch} ${digest}" | tee -a digests.txt
+          done
+
+      - name: Publish the manifest list
+        env:
+          IMAGE: ${{ steps.meta.outputs.image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -eu
+          args=""
+          while read -r arch digest; do
+            [ -n "$digest" ] || continue
+            args="${args} --append ${IMAGE}@${digest}"
+          done < digests.txt
+          # shellcheck disable=SC2086
+          docker buildx imagetools create ${args} \
+            --tag "${IMAGE}:${TAG}" \
+            --tag "${IMAGE}:latest"
+          docker buildx imagetools inspect "${IMAGE}:${TAG}"

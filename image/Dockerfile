@@ -22,6 +22,17 @@ ARG TARGETARCH
 # Repacked ROOTFS, named by build platform (arm64 | amd64).
 ADD void-${TARGETARCH}-ROOTFS.tar.gz /
 
+# The ROOTFS that just landed must match the architecture being built. Without
+# this the image silently ships the wrong binaries whenever TARGETARCH falls
+# back to its default (that is how the linux/amd64 manifest once ended up with
+# the aarch64 rootfs): the loader only exists for its own architecture.
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) test -e /lib/ld-linux-x86-64.so.2 ;; \
+      arm64) test -e /lib/ld-linux-aarch64.so.1 ;; \
+      *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac
+
 ENV PATH=/opt/hermes/bin:/opt/data/hermes/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     LANG=C.UTF-8 \
     PYTHONUNBUFFERED=1 \
