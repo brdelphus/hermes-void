@@ -117,28 +117,29 @@ data:
     fi
     if [ -n "$seed_arch" ]; then echo "$seed_arch" > "$CHECKOUT/ARCH"; fi
 
-    # PM dependency store: the image bakes the tool closure (ffmpeg, node, pnpm,
-    # ripgrep, chromium, cua-driver) and the `web` venv the dashboard needs, under
-    # /opt/hermes/seed-installs. Seeding it means a pod start never downloads a
-    # toolchain or compiles a venv — and the copy is the right architecture,
-    # unlike a store an earlier pod built for another platform. The marker is
-    # `uname -m`, so any unknown store is rebuilt from the image instead of being
-    # trusted.
-    if [ -d /opt/hermes/seed-installs ]; then
-      inst_arch=$(cat "$DATA/installs/ARCH" 2>/dev/null || echo "")
-      if [ "$inst_arch" != "$host_arch" ]; then
-        rm -rf "$DATA/installs"
-        cp -a /opt/hermes/seed-installs "$DATA/installs"
-        echo "$host_arch" > "$DATA/installs/ARCH"
-        echo "prepare: seeded pm installs from the image ($host_arch)"
+    # PM stores: the image bakes the tool closure in /opt/hermes/seed-tools
+    # (ffmpeg, node, pnpm, ripgrep, chromium, cua-driver) and the `web` venv in
+    # /opt/hermes/seed-installs. Seeding them means a pod start never downloads a
+    # toolchain or compiles a venv — and the copy matches the platform, unlike a
+    # store an earlier pod built for another architecture. The marker is
+    # `uname -m`, so an unknown store is rebuilt from the image, never trusted.
+    for store in tools installs; do
+      if [ -d "/opt/hermes/seed-$store" ]; then
+        store_arch=$(cat "$DATA/$store/ARCH" 2>/dev/null || echo "")
+        if [ "$store_arch" != "$host_arch" ]; then
+          rm -rf "$DATA/$store"
+          cp -a "/opt/hermes/seed-$store" "$DATA/$store"
+          echo "$host_arch" > "$DATA/$store/ARCH"
+          echo "prepare: seeded pm $store from the image ($host_arch)"
+        fi
+      elif [ -d "$DATA/$store" ]; then
+        store_arch=$(cat "$DATA/$store/ARCH" 2>/dev/null || echo "")
+        if [ "$store_arch" != "$host_arch" ]; then
+          rm -rf "$DATA/$store"
+          echo "prepare: dropped pm $store for '${store_arch}' (host $host_arch)"
+        fi
       fi
-    elif [ -d "$DATA/installs" ]; then
-      inst_arch=$(cat "$DATA/installs/ARCH" 2>/dev/null || echo "")
-      if [ "$inst_arch" != "$host_arch" ]; then
-        rm -rf "$DATA/installs"
-        echo "prepare: dropped pm installs for '${inst_arch}' (host $host_arch)"
-      fi
-    fi
+    done
 
     # Skills volume: one subdirectory per profile, mounted later with subPath.
     # A profile whose subdirectory is still empty inherits whatever skills sat

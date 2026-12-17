@@ -122,7 +122,9 @@ RUN set -eux; \
 # The PM closure (pm install) is baked here, while the checkout still sits on the
 # runtime path (/opt/data/hermes/src) so the install key matches: the tool
 # closure (ffmpeg, node, pnpm, ripgrep, chromium, cua-driver) and the isolated
-# venv for the `web` extra the dashboard needs. Without it a pod start built that
+# venv for the `web` extra the dashboard needs. They land in two different stores
+# on HERMES_HOME — the tool closure in `tools/` (1.5 GB), the venv in
+# `installs/<key>/` (325 MB) — so both are moved out and seeded. Without it a pod start built that
 # environment itself — a download and a compile in the middle of boot, in whatever
 # architecture the pod happened to run. `--extra` alone does not install the tool
 # closure and then refuses to sync ("tools not on PATH before venv sync"), so
@@ -150,7 +152,9 @@ RUN set -eux; \
     uname -m > /opt/hermes/seed/ARCH; \
     mv /opt/data/installs /opt/hermes/seed-installs; \
     uname -m > /opt/hermes/seed-installs/ARCH; \
-    mkdir -p /opt/data
+    mv /opt/data/tools /opt/hermes/seed-tools; \
+    uname -m > /opt/hermes/seed-tools/ARCH; \
+    rm -rf /opt/data; mkdir -p /opt/data
 
 # Web dashboard (SPA) compiled into the image so `hermes dashboard` serves it
 # as-is: at run time nothing may need node or pnpm. Without this layer the
