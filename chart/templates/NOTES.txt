@@ -10,7 +10,7 @@ Reach the in-cluster API from another host (do not expose port {{ .Values.apiSer
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "hermes-void.fullname" . }} {{ .Values.apiServer.port }}:{{ .Values.service.port }}
   hermes peer add {{ .Release.Name }} --url http://127.0.0.1:{{ .Values.apiServer.port }} --key "$API_SERVER_KEY"
 
-The API_SERVER_KEY must match the one in the pod's Secret ({{ include "hermes-void.secretName" . }}).
+The API_SERVER_KEY must match the one in the pod's Secret ({{ if .Values.existingSecrets }}{{ join ", " .Values.existingSecrets }}{{ else }}{{ include "hermes-void.secretName" . }}{{ end }}).
 {{- end }}
 
 Data volume: {{ include "hermes-void.pvcName" . }} ({{ .Values.persistence.size }}, {{ .Values.persistence.storageClass }}).
