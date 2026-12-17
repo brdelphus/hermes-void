@@ -236,13 +236,13 @@ slim image without them ships no browser at all:
 - `obscura` + `obscura-worker` — Rust stealth headless, the one that walks
   through WAFs (`--stealth`).
 
-Neither is wired into the agent by default: `browser.engine` stays `auto`
-(Chromium), and Hermes has no obscura support upstream. What makes the agent
-aware of them is the bundled `image-toolbox` skill — it documents both CLIs, the
-CDP/MCP entry points and the rest of the image inventory, and the agent loads it
-when a fetch needs a browser. To have them as real tools instead, add `--extra
-mcp` to `UV_EXTRAS` and register `lightpanda mcp` / `obscura mcp --slim` under
-`mcp_servers:`.
+Both answer as **plain MCP servers** (`lightpanda mcp`, `obscura mcp --slim
+--stealth`) and the chart seeds them under `mcp_servers:`, so the agent gets
+them as real tools without a CDP endpoint to babysit — see
+[Browser tools over MCP](#browser-tools-over-mcp). Hermes still has no obscura
+support of its own, and `browser.engine` stays `auto` (Chromium) for the
+built-in browser toolset. The CLI surface, the CDP entry points and the rest of
+the image inventory are also documented in the bundled `image-toolbox` skill.
 
 Skills: the repo's `skills/` tree (`docker-ops`, `hermes-skill-audit`,
 `image-toolbox`, `k3s-ops`, `void-linux-ops`) is copied into the image at
@@ -409,6 +409,57 @@ Do not expose it publicly; port-forward it:
 
 `scripts/hermes-remote` wraps that (port-forward + `hermes chat --base-url`)
 for interactive or one-shot use against the in-cluster gateway.
+
+## Browser tools over MCP
+
+Hermes' own browser toolset drives Chromium. The image also ships two headless
+browsers that speak MCP, and the chart connects both at gateway start — the
+agent sees them as deferred tools (`mcp__lightpanda__*`, `mcp__obscura__*`),
+found with `tool_search` and used through `tool_describe` / `tool_call`:
+
+- `lightpanda` — cheap, text-first renderer: `goto`, `markdown`, `html`, `links`,
+  `screenshot`, `extract`, `tree`, cookie and session tools.
+- `obscura --slim --stealth` — the WAF walker: `browser_navigate`,
+  `browser_snapshot`, `browser_markdown`, `browser_click` / `browser_fill`.
+
+Seeded in `profiles.default.config`:
+
+```yaml
+mcp_servers:
+  lightpanda:
+    command: /usr/local/bin/lightpanda
+    args: [mcp]
+  obscura:
+    command: /usr/local/bin/obscura
+    args: [mcp, --slim, --stealth]
+```
+
+Two things make this work, and both are defaults:
+
+- the `mcp` extra is installed **twice** — in the uv venv
+  (`bootstrap.uvExtras`) and, more importantly, in the PM environment the
+  gateway actually runs from (`bootstrap.pmExtras` → `hermes pm install --extra
+  mcp`). An extra present only in `.venv` is invisible to the running agent:
+  the session imports from `$HERMES_HOME/installs/<key>/…`, which is why
+  `hermes mcp test` can succeed while a session reports *"the 'mcp' Python SDK
+  is not installed"*. The prepare step reconciles `pmExtras` against
+  `hermes pm status` on every start, so upgrading a release lands the extra on
+  an existing volume.
+- the gateway connects the servers at start (`MCP tool discovery finished for
+  profile 'default'`). A server that failed to connect is *parked* for the life
+  of that process — after installing the SDK, restart the pod instead of waiting
+  for a retry.
+
+Check it:
+
+```sh
+hermes mcp list                 # the two servers, enabled
+hermes mcp test lightpanda      # connects, lists the tools, exits 0
+```
+
+Turn one off with `enabled: false` under its `mcp_servers` entry, or drop the
+block. Obscura blocks loopback/RFC1918 by default; add `--allow-private-network`
+to its args to scrape a service inside the cluster.
 
 ## Telegram
 

@@ -244,6 +244,22 @@ profiles:
         require_mention: true
       gateway:
         multiplex_profiles: true
+      # The image's headless browsers expose MCP servers; the chart seeds both
+      # so the agent gets browser tools that are not Firecrawl's. They are
+      # deferred: tool_search finds them, tool_describe/tool_call run them, and
+      # the gateway connects them at start. Costs prompt tokens only when used.
+      # Disable one with `enabled: false`, or delete the block.
+      mcp_servers:
+        lightpanda:
+          command: /usr/local/bin/lightpanda
+          args:
+            - mcp
+        obscura:
+          command: /usr/local/bin/obscura
+          args:
+            - mcp
+            - --slim
+            - --stealth
 
 # Example named profile:
 #   profiles:

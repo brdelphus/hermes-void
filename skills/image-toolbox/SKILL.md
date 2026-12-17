@@ -107,9 +107,14 @@ Only with `TOOLBOX=full` (absent in the slim build — check with
   loop aborts the whole script (exit 127). Guard probes with `|| true` or `if`.
 - `xbps-install -Syu` first — installing a single package on the stale rootfs
   aborts with `liblastlog2 … breaks util-linux`.
-- MCP support needs the `mcp` extra in the venv, and this image does **not**
-  install it (`ModuleNotFoundError: No module named 'mcp'`). `lightpanda mcp`
-  and `obscura mcp` only become Hermes tools after adding `--extra mcp` to
-  `UV_EXTRAS` and registering `mcp_servers:` in the config seed.
+- Both browsers ship an MCP server and the stack registers them
+  (`mcp_servers: lightpanda`, `obscura --slim --stealth`). They arrive as
+  **deferred** tools: `tool_search` finds `mcp__lightpanda__*` /
+  `mcp__obscura__*`, then `tool_describe` + `tool_call` run them. Nothing in the
+  prompt until you look.
+- A session runs from the PM environment (`$HERMES_HOME/installs/<key>/…`), not
+  from `~/.venv`. Installing the SDK with `uv sync --extra mcp` there does
+  **nothing** for the agent — the gateway still reports *"the 'mcp' Python SDK
+  is not installed"*. Use `hermes pm install --extra mcp`.
 - Chromium lives in the pm store, not on `PATH`; find it with
   `ls -d /opt/data/tools/chromium-*/chrome-linux64/chrome`.

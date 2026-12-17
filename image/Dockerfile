@@ -195,6 +195,8 @@ RUN set -eux; \
 #   firecrawl  — web search/extract against a self-hosted Firecrawl API
 #   messaging  — aiohttp (the api_server platform) + python-telegram-bot
 #   uvloop     — libuv event loop
+#   mcp        — MCP client SDK: lightpanda/obscura expose MCP servers, and the
+#                 gateway connects them as plain MCP servers from `mcp_servers`
 # Without `messaging` the gateway boots and then logs "API Server: aiohttp not
 # installed", no adapter starts and the readiness probe never passes.
 #
@@ -223,10 +225,10 @@ RUN set -eux; \
     mkdir -p /opt/data/hermes; \
     git clone --depth 1 --branch "${HERMES_REF}" "${HERMES_REPO}" /opt/data/hermes/src; \
     cd /opt/data/hermes/src; \
-    uv sync --frozen --no-dev --link-mode=copy --extra firecrawl --extra messaging --extra uvloop; \
+    uv sync --frozen --no-dev --link-mode=copy --extra firecrawl --extra messaging --extra uvloop --extra mcp; \
     rm -rf /opt/uv-cache; \
     HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --tools-only; \
-    HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --extra web; \
+    HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --extra web --extra mcp; \
     mkdir -p /opt/hermes; \
     mv /opt/data/hermes /opt/hermes/seed; \
     uname -m > /opt/hermes/seed/ARCH; \

@@ -11,7 +11,11 @@ DATA=/opt/data
 REPO="${HERMES_REPO:-https://github.com/NousResearch/hermes-agent.git}"
 REF="${HERMES_REF:-v1.0.6}"
 # shellcheck disable=SC2086
-UV_EXTRAS="${UV_EXTRAS:---extra firecrawl --extra messaging --extra uvloop}"
+UV_EXTRAS="${UV_EXTRAS:---extra firecrawl --extra messaging --extra uvloop --extra mcp}"
+# `hermes pm install --extra <name>`; the venv the gateway runs from is the PM
+# environment, so an extra is only usable from the session once PM installs it
+# here (an extra in UV_EXTRAS alone is invisible to the running agent).
+PM_EXTRAS="${PM_EXTRAS:---extra web --extra mcp}"
 HY_PLUGIN_REPO="${HY_PLUGIN_REPO:-brdelphus/Hy-Memory}"
 HY_PLUGIN_REF="${HY_PLUGIN_REF:-d8138b501a755f662a024f7e8eb879613eabf1d3}"
 HY_PLUGIN_PATH="${HY_PLUGIN_PATH:-plugins/hermes/hy_memory}"
@@ -94,11 +98,29 @@ if [ -x "$CHECKOUT/.venv/bin/hermes" ]; then
             if [ "$store" = tools ]; then
                 HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm install --tools-only
             else
-                HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm install --extra web
+                # shellcheck disable=SC2086
+                HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm install $PM_EXTRAS
             fi
         fi
         echo "$host_arch" > "$DATA/$store/ARCH"
     done
+    # Extras in PM_EXTRAS are reconciled on every start: `hermes pm status`
+    # records the ones the venv already carries, so an extra added by an upgrade
+    # lands on an existing volume without a rebuild.
+    have=$(HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm status 2>/dev/null \
+        | jq -r '.feature_list // [] | join(" ")' 2>/dev/null || echo "")
+    missing=""
+    for extra in $PM_EXTRAS; do
+        case "$extra" in
+            --extra) continue ;;
+            *) case " $have " in *" $extra "*) ;; *) missing="$missing --extra $extra" ;; esac ;;
+        esac
+    done
+    if [ -n "$missing" ]; then
+        echo "prepare: installing pm extras:$missing"
+        # shellcheck disable=SC2086
+        HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm install $missing
+    fi
 else
     echo "prepare: no hermes in $CHECKOUT/.venv — skipping pm stores" >&2
 fi

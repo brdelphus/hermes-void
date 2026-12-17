@@ -46,10 +46,12 @@ bootstrap:
     - firecrawl
     - messaging
     - uvloop
+    - mcp
   # `hermes pm install --extra <name>`; `web` is the isolated venv the dashboard
   # needs. The tool closure (tools-only) is always installed first.
   pmExtras:
     - web
+    - mcp
   buildDashboard: true
   # Skills built into the image (/opt/hermes/skills-seed, the repo's skills/
   # tree). Copied into every profile's skills directory on each start, so the
@@ -102,6 +104,17 @@ profiles:
         typing_indicator: true
       gateway:
         multiplex_profiles: true
+      mcp_servers:
+        lightpanda:
+          command: /usr/local/bin/lightpanda
+          args:
+            - mcp
+        obscura:
+          command: /usr/local/bin/obscura
+          args:
+            - mcp
+            - --slim
+            - --stealth
     soul: ""
 
 # Secret that supplies provider/platform credentials as environment variables

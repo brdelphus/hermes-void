@@ -22,3 +22,19 @@ telegram:
   typing_indicator: true
 gateway:
   multiplex_profiles: true
+# Headless browsers baked into the image answer as plain MCP servers, so the
+# agent can call them without a CDP endpoint to babysit. Both are deferred
+# tools: they only enter the prompt after tool_search finds them, and they need
+# the `mcp` extra installed by "hermes pm install --extra mcp" (prepare.sh does
+# it). Set `enabled: false` on one to drop it, or delete the block entirely.
+mcp_servers:
+  lightpanda:
+    command: /usr/local/bin/lightpanda
+    args:
+      - mcp
+  obscura:
+    command: /usr/local/bin/obscura
+    args:
+      - mcp
+      - --slim
+      - --stealth
