@@ -236,8 +236,16 @@ slim image without them ships no browser at all:
 - `obscura` + `obscura-worker` — Rust stealth headless, the one that walks
   through WAFs (`--stealth`).
 
+Neither is wired into the agent by default: `browser.engine` stays `auto`
+(Chromium), and Hermes has no obscura support upstream. What makes the agent
+aware of them is the bundled `image-toolbox` skill — it documents both CLIs, the
+CDP/MCP entry points and the rest of the image inventory, and the agent loads it
+when a fetch needs a browser. To have them as real tools instead, add `--extra
+mcp` to `UV_EXTRAS` and register `lightpanda mcp` / `obscura mcp --slim` under
+`mcp_servers:`.
+
 Skills: the repo's `skills/` tree (`docker-ops`, `hermes-skill-audit`,
-`k3s-ops`, `void-linux-ops`) is copied into the image at
+`image-toolbox`, `k3s-ops`, `void-linux-ops`) is copied into the image at
 `/opt/hermes/skills-seed` and installed into every profile by the init
 container (see [How the install is laid out](#how-the-install-is-laid-out)). It
 is present in every build profile — the slim image included.
