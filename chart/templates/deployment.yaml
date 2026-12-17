@@ -111,6 +111,32 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if .Values.hyMemory.enabled }}
+            # Hy-Memory (recall service, sidecar below). Loopback on purpose:
+            # the service has no auth and must not sit on the cluster network.
+            - name: HY_MEMORY_URL
+              value: http://127.0.0.1:{{ .Values.hyMemory.port }}
+            - name: HY_MEMORY_USER_ID
+              value: {{ .Values.hyMemory.userId | quote }}
+            - name: HY_MEMORY_AGENT_ID
+              value: {{ .Values.hyMemory.agentId | quote }}
+            - name: HY_MEMORY_AUTO_RECALL
+              value: {{ .Values.hyMemory.autoRecall | quote }}
+            - name: HY_MEMORY_AUTO_CAPTURE
+              value: {{ .Values.hyMemory.autoCapture | quote }}
+            - name: HY_MEMORY_LIMIT
+              value: {{ .Values.hyMemory.limit | quote }}
+            - name: HY_MEMORY_MIN_SCORE
+              value: {{ .Values.hyMemory.minScore | quote }}
+            - name: HY_MEMORY_TIMEOUT
+              value: {{ .Values.hyMemory.timeout | quote }}
+            {{- end }}
+            {{- if .Values.firecrawl.enabled }}
+            # The self-hosted Firecrawl this chart brings up (firecrawl.yaml).
+            # Setting the URL alone puts the Hermes web plugin in direct mode.
+            - name: FIRECRAWL_API_URL
+              value: http://{{ include "hermes-void.fullname" . }}-firecrawl-api:{{ .Values.firecrawl.apiPort }}
+            {{- end }}
           {{- if or .Values.existingSecrets .Values.secrets }}
           envFrom:
             {{- if .Values.secrets }}
@@ -251,6 +277,83 @@ spec:
         # the cluster network).
         {{- with .Values.sidecars }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.hyMemory.enabled }}
+        # Hy-Memory recall service. Sidecar, not a Deployment: it stays on
+        # loopback, so there is no Service and nothing to authenticate.
+        # Its venv is built once on the data volume, so restarts are cheap and
+        # the image stays small.
+        - name: hy-memory
+          image: '{{ .Values.image.repository }}:{{ .Values.image.tag }}'
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          workingDir: /opt/data
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              mkdir -p {{ .Values.hyMemory.dataDir }}/logs
+              cat > /opt/data/hy-memory.env <<'ENV'
+              MEMORY_MODE=pro
+              MEMORY_LANGUAGE=pt
+              MEMORY_DATA_DIR={{ .Values.hyMemory.dataDir }}
+              MEMORY_USER_ID={{ .Values.hyMemory.userId }}
+              MEMORY_AGENT_ID={{ .Values.hyMemory.agentId }}
+              MEMORY_LLM_MODEL={{ .Values.hyMemory.llm.model }}
+              MEMORY_LLM_BASE_URL={{ .Values.hyMemory.llm.baseUrl }}
+              MEMORY_LLM_TIMEOUT={{ .Values.hyMemory.llm.timeout }}
+              MEMORY_LLM_MAX_RETRIES={{ .Values.hyMemory.llm.maxRetries }}
+              MEMORY_EMBEDDER_MODEL={{ .Values.hyMemory.embedder.model }}
+              MEMORY_EMBEDDER_BASE_URL={{ include "hermes-void.hyMemoryEmbedderUrl" . }}
+              MEMORY_EMBEDDER_API_KEY={{ .Values.hyMemory.embedder.apiKey }}
+              MEMORY_EMBEDDING_DIMS={{ .Values.hyMemory.embedder.dims }}
+              MEMORY_EMBEDDER_TIMEOUT={{ .Values.hyMemory.embedder.timeout }}
+              MEMORY_VECTOR_STORE=chroma
+              MEMORY_COLLECTION_NAME=agent_memories
+              ENV
+              export MEMORY_LLM_API_KEY="${{ .Values.hyMemory.llm.apiKeyEnv }}"
+              if [ ! -x /opt/data/.venvs/hy-memory/bin/python ]; then
+                uv venv --python {{ .Values.hyMemory.python }} /opt/data/.venvs/hy-memory
+                uv pip install --python /opt/data/.venvs/hy-memory/bin/python {{ .Values.hyMemory.package }}
+              fi
+              set -a
+              . /opt/data/hy-memory.env
+              set +a
+              exec /opt/data/.venvs/hy-memory/bin/python -m hy_memory.server --host 127.0.0.1 --port {{ .Values.hyMemory.port }}
+          env:
+            - name: HERMES_HOME
+              value: /opt/data
+            - name: HOME
+              value: /opt/data
+          {{- if or .Values.existingSecrets .Values.secrets }}
+          envFrom:
+            {{- range .Values.existingSecrets }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+            {{- if .Values.secrets }}
+            - secretRef:
+                name: {{ include "hermes-void.fullname" . }}-env
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: hy-memory
+              containerPort: {{ .Values.hyMemory.port }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: hy-memory
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 8
+          resources:
+            {{- toYaml .Values.hyMemory.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+          {{- with .Values.extraVolumeMounts }}
+          {{- toYaml . | nindent 12 }}
+          {{- end }}
         {{- end }}
       volumes:
         - name: data

@@ -131,6 +131,44 @@ RUN set -eux; \
       rm -f /tmp/terraform.zip /tmp/packer.zip; \
     fi
 
+# Headless browsers. Neither is packaged by Void and both ship glibc binaries
+# (they need only libc/libm/libgcc_s, all present above):
+#   lightpanda — Zig browser, a cheap CDP server and a fast single-page renderer
+#   obscura    — Rust stealth headless, the one that walks through WAFs
+# They are runtime *tools*, not Python deps: the chart's prepare step does not
+# install them, so a slim image without them ships no browser at all.
+ARG LIGHTPANDA_VERSION=1.0.9
+ARG OBSCURA_VERSION=v0.2.9
+
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      arm64) \
+        lp_asset=lightpanda-aarch64-linux; \
+        lp_sha=af6c0a208abc64420b9d328e7eda5cf5da8e46d61862a74a4358b2368859a6b5; \
+        obs_asset=obscura-aarch64-linux-stealth.tar.gz; \
+        obs_sha=9095f97a6d6c6dfed88a95bc8ee2eb91d2a7d002dbe9f25d64d511a7cc7657ea;; \
+      amd64) \
+        lp_asset=lightpanda-x86_64-linux; \
+        lp_sha=539417b087307056f3291b0792bfc4e50bec3cb408415b1fbc9af8ad66d58b06; \
+        obs_asset=obscura-x86_64-linux-stealth.tar.gz; \
+        obs_sha=4404ed0ca6f96152a1f57aae2dc3dd41e138da16ac5182d03cdec97a2de28d2f;; \
+      *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 3 -o lightpanda \
+      "https://github.com/lightpanda-io/browser/releases/download/${LIGHTPANDA_VERSION}/${lp_asset}"; \
+    echo "${lp_sha}  lightpanda" | sha256sum -c -; \
+    install -m 0755 lightpanda /usr/local/bin/lightpanda; \
+    curl -fsSL --retry 3 -o obscura.tgz \
+      "https://github.com/h4ckf0r0day/obscura/releases/download/${OBSCURA_VERSION}/${obs_asset}"; \
+    echo "${obs_sha}  obscura.tgz" | sha256sum -c -; \
+    mkdir -p /tmp/obscura-src; \
+    tar -xzf obscura.tgz -C /tmp/obscura-src; \
+    install -m 0755 /tmp/obscura-src/obscura /usr/local/bin/obscura; \
+    install -m 0755 /tmp/obscura-src/obscura-worker /usr/local/bin/obscura-worker; \
+    rm -rf /tmp/lightpanda /tmp/obscura.tgz /tmp/obscura-src; \
+    ls -l /usr/local/bin/lightpanda /usr/local/bin/obscura /usr/local/bin/obscura-worker
+
 # Hermes itself, when BAKE_DEPS=true (baked profile). With the default
 # BAKE_DEPS=false the chart's init container does exactly this on the volume:
 # `git clone` the pinned ref, `uv sync`, `hermes pm install`, and builds the

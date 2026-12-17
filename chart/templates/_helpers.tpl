@@ -156,3 +156,19 @@ config/soul/secret, image tag, args, secrets and the skills volume settings.
 {{- end -}}
 {{- printf "%s|%s|%s|%s|%s|%s|%s" (toJson $profiles) .Values.image.tag (toString .Values.args) (toString .Values.secrets) (toJson .Values.skillsPersistence) (toJson .Values.configPersistence) (toJson .Values.configPublish) | sha256sum -}}
 {{- end -}}
+
+{{/*
+OpenAI-compatible embedder endpoint for the Hy-Memory sidecar: the explicit
+hyMemory.embedder.baseUrl, or the Ollama Service this chart renders.
+*/}}
+{{- define "hermes-void.hyMemoryEmbedderUrl" -}}
+{{- $url := .Values.hyMemory.embedder.baseUrl -}}
+{{- if not $url -}}
+{{- $url = printf "http://%s-ollama:11434" (include "hermes-void.fullname" .) -}}
+{{- end -}}
+{{- if hasSuffix "/v1" $url -}}
+{{- $url -}}
+{{- else -}}
+{{- printf "%s/v1" $url -}}
+{{- end -}}
+{{- end -}}

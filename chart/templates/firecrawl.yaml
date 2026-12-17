@@ -1,0 +1,436 @@
+{{- if .Values.firecrawl.enabled -}}
+{{- $fc := printf "%s-firecrawl" (include "hermes-void.fullname" .) -}}
+{{- $pg := .Values.firecrawl.postgres -}}
+{{- $secret := printf "%s-secrets" $fc -}}
+{{- /*
+  The Postgres password is generated once and then read back from the Secret
+  already in the cluster: a re-render must not rotate it, or the database would
+  come up with credentials the running api no longer has.
+*/ -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $secret -}}
+{{- $password := $pg.password -}}
+{{- if not $password -}}
+{{- if and $existing (hasKey ($existing.data | default dict) "POSTGRES_PASSWORD") -}}
+{{- $password = index $existing.data "POSTGRES_PASSWORD" | b64dec -}}
+{{- else -}}
+{{- $password = randAlphaNum 32 -}}
+{{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl
+type: Opaque
+stringData:
+  POSTGRES_USER: {{ $pg.user | quote }}
+  POSTGRES_PASSWORD: {{ $password | quote }}
+  POSTGRES_DB: {{ $pg.database | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fc }}-api
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: firecrawl-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: firecrawl-api
+    spec:
+      containers:
+        - name: api
+          image: {{ .Values.firecrawl.api.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["node", "dist/src/harness.js", "--start-docker"]
+          env:
+            # The upstream image defaults to Docker Compose DNS names, which do
+            # not exist here: every endpoint is passed by its release-scoped
+            # Service name instead.
+            - name: REDIS_URL
+              value: redis://{{ $fc }}-redis:6379
+            - name: REDIS_RATE_LIMIT_URL
+              value: redis://{{ $fc }}-redis:6379
+            - name: PLAYWRIGHT_MICROSERVICE_URL
+              value: http://{{ $fc }}-playwright:3000/scrape
+            - name: NUQ_RABBITMQ_URL
+              value: amqp://{{ $fc }}-rabbitmq:5672
+            - name: POSTGRES_HOST
+              value: {{ $fc }}-postgres
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: POSTGRES_DB
+            - name: HOST
+              value: "0.0.0.0"
+            - name: PORT
+              value: {{ .Values.firecrawl.apiPort | quote }}
+            - name: WORKER_PORT
+              value: "3005"
+            - name: ENV
+              value: local
+          ports:
+            - name: http
+              containerPort: {{ .Values.firecrawl.apiPort }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 180
+            periodSeconds: 60
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.firecrawl.api.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fc }}-api
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-api
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: {{ .Values.firecrawl.apiPort }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fc }}-playwright
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-playwright
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: firecrawl-playwright
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: firecrawl-playwright
+    spec:
+      containers:
+        - name: playwright-service
+          image: {{ .Values.firecrawl.playwright.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: "3000"
+            - name: MAX_CONCURRENT_PAGES
+              value: {{ .Values.firecrawl.playwright.maxConcurrentPages | quote }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.firecrawl.playwright.resources | nindent 12 }}
+          volumeMounts:
+            - name: cache
+              mountPath: /tmp/.cache
+      volumes:
+        - name: cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fc }}-playwright
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-playwright
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-playwright
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fc }}-redis
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: firecrawl-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: firecrawl-redis
+    spec:
+      containers:
+        - name: redis
+          image: {{ .Values.firecrawl.redis.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["redis-server", "--bind", "0.0.0.0"]
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: redis
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.firecrawl.redis.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fc }}-redis
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-redis
+spec:
+  type: ClusterIP
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-redis
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fc }}-rabbitmq
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-rabbitmq
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: firecrawl-rabbitmq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: firecrawl-rabbitmq
+    spec:
+      containers:
+        - name: rabbitmq
+          image: {{ .Values.firecrawl.rabbitmq.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["rabbitmq-server"]
+          ports:
+            - name: amqp
+              containerPort: 5672
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "check_running"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          resources:
+            {{- toYaml .Values.firecrawl.rabbitmq.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fc }}-rabbitmq
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-rabbitmq
+spec:
+  type: ClusterIP
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-rabbitmq
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fc }}-postgres
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-postgres
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fc }}-postgres
+  labels:
+    app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: firecrawl-postgres
+spec:
+  replicas: 1
+  serviceName: {{ $fc }}-postgres
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: firecrawl-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: firecrawl-postgres
+    spec:
+      containers:
+        - name: nuq-postgres
+          image: {{ $pg.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: POSTGRES_DB
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml $pg.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      {{- if not $pg.size }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+  {{- if $pg.size }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $pg.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.size }}
+  {{- end }}
+{{- end }}

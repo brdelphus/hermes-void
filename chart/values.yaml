@@ -7,7 +7,7 @@
 
 image:
   repository: ghcr.io/your-org/hermes-void
-  tag: v1.0.6-void7
+  tag: v1.0.6-void8
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -292,6 +292,149 @@ serviceAccount:
   create: true
   name: ""
   annotations: {}
+
+# In-cluster backends.
+#
+# Both ship ON by default: a plain `helm install` comes up with working web
+# extraction (Firecrawl) and a recall service (Hy-Memory). Each block is
+# independent — set `enabled: false` and the chart stops rendering those
+# objects, and the pod stops pointing at them. Nothing else needs to change.
+#
+# Firecrawl stack: api + playwright + redis + rabbitmq + postgres.
+#
+# The upstream image resolves its backends by Docker Compose DNS names
+# (redis:6379, rabbitmq:5672, playwright-service:3000, nuq-postgres:5432). Those
+# names would collide between releases in a shared namespace, so every object
+# here is release-prefixed and the endpoints are passed explicitly as env.
+firecrawl:
+  enabled: true
+  apiPort: 3002
+  api:
+    image: ghcr.io/firecrawl/firecrawl:latest
+    resources:
+      requests:
+        cpu: 100m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 3Gi
+  playwright:
+    image: ghcr.io/firecrawl/playwright-service:latest
+    # Concurrent pages the Playwright container keeps open.
+    maxConcurrentPages: 10
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1536Mi
+  redis:
+    image: redis:8-alpine
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+  rabbitmq:
+    image: rabbitmq:3-management
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  postgres:
+    image: ghcr.io/firecrawl/nuq-postgres:latest
+    user: postgres
+    database: postgres
+    # Empty = a random password, generated once and kept in the release Secret
+    # so an upgrade does not rotate it out from under the database.
+    password: ""
+    size: 5Gi
+    storageClass: ""
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+
+# Hy-Memory (Tencent Hunyuan) recall service, as a SIDECAR of the gateway pod.
+#
+# It is not a separate Deployment on purpose: the service has no auth, so it
+# binds 127.0.0.1 and the agent reaches it over loopback — the port never
+# touches the cluster network. The venv is provisioned once on the data volume
+# (`<dataDir>/../.venvs/hy-memory`), which keeps the image small and rebuilds
+# nothing on restart.
+hyMemory:
+  enabled: true
+  port: 19527
+  # Identity the provider files memories under.
+  userId: default
+  agentId: hermes
+  autoRecall: true
+  autoCapture: true
+  limit: 6
+  minScore: 0.4
+  # Seconds the provider waits for a recall; raise it on a slow node.
+  timeout: 30
+  # Pinned PyPI release + the interpreter the venv is built with.
+  package: hy-memory==2.0.17
+  python: "3.12"
+  dataDir: /opt/data/.hy_memory
+  llm:
+    model: deepseek-chat
+    baseUrl: https://api.deepseek.com
+    # Name of the env var carrying the key. hy_memory reads MEMORY_LLM_API_KEY;
+    # the chart exports it from this variable, which comes from the pod's
+    # Secret (existingSecrets/secrets) — no credential is rendered here.
+    apiKeyEnv: DEEPSEEK_API_KEY
+    timeout: 180
+    maxRetries: 5
+  embedder:
+    # OpenAI-compatible embedder. bge-m3 on Ollama = 1024 dims; if you change
+    # the model you must change `dims` too — the collection is sized at first
+    # write and a mismatch makes every recall fail.
+    model: bge-m3
+    # Empty = the Ollama Service this chart renders (see `ollama` below).
+    baseUrl: ""
+    # Ollama ignores the key, but the OpenAI client requires one to be set.
+    apiKey: ollama
+    dims: 1024
+    timeout: 60
+  # Hermes' memory-provider plugin, fetched at prepare time (three files, no
+  # clone) and selected in every profile's config.
+  plugin:
+    repo: brdelphus/Hy-Memory
+    ref: d8138b501a755f662a024f7e8eb879613eabf1d3
+    path: plugins/hermes/hy_memory
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+# Ollama — the embedder Hy-Memory needs. An Ollama that lives elsewhere is
+# fine: point `hyMemory.embedder.baseUrl` at it and turn this off.
+ollama:
+  enabled: true
+  image: ollama/ollama:latest
+  # Model pulled on first start. Keep it in sync with hyMemory.embedder.model.
+  model: bge-m3
+  size: 5Gi
+  storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi
 
 # Extra manifests (for k8s resources this chart does not model).
 extraObjects: []

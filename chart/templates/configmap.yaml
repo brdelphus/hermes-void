@@ -187,6 +187,37 @@ data:
       echo "prepare: dashboard SPA built ($(du -sh "$DIST" | cut -f1))"
     fi
 
+    {{- if .Values.hyMemory.enabled }}
+    # Hermes memory provider. Two things have to be true before the gateway
+    # starts: the hy_memory plugin sits in the profile's plugins/ dir, and the
+    # profile config selects it. The plugin is fetched from the upstream fork at
+    # a pinned commit (tiny: three files) rather than cloned — the repo is a
+    # monorepo and its install scanner refuses the tree as a whole.
+    {{- $pluginBase := printf "https://raw.githubusercontent.com/%s/%s/%s" .Values.hyMemory.plugin.repo .Values.hyMemory.plugin.ref .Values.hyMemory.plugin.path }}
+    {{- range $name, $p := .Values.profiles }}
+    {{- if eq $name "default" }}
+    hy_home="$DATA"
+    {{- else }}
+    hy_home="$DATA/profiles/{{ $name }}"
+    {{- end }}
+    {{- if $.Values.configPersistence.enabled }}
+    hy_conf="/config-seed/{{ $name }}"
+    {{- else }}
+    hy_conf="$hy_home"
+    {{- end }}
+    mkdir -p "$hy_home/plugins/hy_memory"
+    for f in __init__.py plugin.yaml provider.py; do
+      curl -fsSL "{{ $pluginBase }}/$f" -o "$hy_home/plugins/hy_memory/$f" \
+        || { echo "prepare: could not fetch the hy_memory plugin ($f)" >&2; exit 1; }
+    done
+    echo "prepare: hy_memory plugin -> $hy_home/plugins/hy_memory"
+    if [ -x "$CHECKOUT/.venv/bin/hermes" ] && [ -s "$hy_conf/config.yaml" ]; then
+      HERMES_HOME="$hy_conf" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" config set memory.provider hy_memory || \
+        echo "prepare: could not set memory.provider for {{ $name }}" >&2
+    fi
+    {{- end }}
+    {{- end }}
+
     # Skills volume: one subdirectory per profile, mounted later with subPath.
     # A profile whose subdirectory is still empty inherits whatever skills sat
     # in its old location on the data volume (the first start after moving
