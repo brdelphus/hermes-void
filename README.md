@@ -197,11 +197,16 @@ With `TOOLBOX=full` only: `terraform`, `packer`, `kustomize`, `doctl`, `k9s`,
 `azure-cli` / `oci-cli` in their own venvs on a uv-managed Python 3.12 (the
 system Python is 3.14 and azure-cli does not support it).
 
-Upstream binaries Void does not package, all version-pinned and sha256-verified
-per architecture: `kubectl`, `helm`, `terraform`, `packer` (same versions Void
-ships, so the image matches the distro), `awscli` v2 (official installer), and
-`azure-cli` / `oci-cli` in their own venvs on a uv-managed Python 3.12 (the
-system Python is 3.14 and azure-cli does not support it).
+Headless browsers, also version-pinned and sha256-verified per architecture —
+neither is packaged by Void, and both are runtime tools the chart does not
+install, so a slim image without them ships no browser at all:
+
+- `lightpanda` — Zig browser: a cheap CDP server (`lightpanda serve`) and a fast
+  single-page renderer (`lightpanda fetch --dump html|markdown|png`). Note that
+  it only exposes the CDP root websocket — `/json/new` and `/json/list` answer
+  with `[]`, so it is not a drop-in Chromium replacement.
+- `obscura` + `obscura-worker` — Rust stealth headless, the one that walks
+  through WAFs (`--stealth`).
 
 The X11 client libraries are in the image on purpose: some agent tools (a
 headless browser driver) refuse to start without `libX11.so.6`.
@@ -278,6 +283,52 @@ Expose it with `ingress:` or `httpRoute:` in the values:
 use `httpRoute.parentRefs` plus the same `api`/`dashboard` blocks with
 `hostnames` and `pathPrefix` — one HTTPRoute per surface, both attached to the
 same parentRefs.
+
+## Backends the chart brings up
+
+Three optional blocks, **all enabled by default** — a plain install comes up
+with working web extraction and recall. Turn any of them off (`enabled: false`)
+and the chart renders nothing for it; point the agent at a stack that already
+exists in the namespace instead.
+
+`firecrawl:` deploys the self-hosted Firecrawl stack: `api`
+(`node dist/src/harness.js --start-docker`, port 3002), `playwright-service`,
+`redis`, `rabbitmq` and a `nuq-postgres` StatefulSet with its own PVC. Every
+object is release-prefixed and the endpoints are passed explicitly as env
+(`REDIS_URL`, `NUQ_RABBITMQ_URL`, `PLAYWRIGHT_MICROSERVICE_URL`,
+`POSTGRES_*`) — the upstream image defaults to Docker Compose DNS names
+(`redis:6379`, `rabbitmq:5672`, …) which would collide between releases. The
+Postgres password is generated on first install and read back from the release
+Secret afterwards, so an upgrade never rotates it out from under the database.
+The agent gets `FIRECRAWL_API_URL` and needs no key.
+
+`hyMemory:` runs the Hy-Memory recall service as a **sidecar** of the gateway
+pod, bound to 127.0.0.1 — the API has no authentication, so it must not sit on
+the cluster network. The `prepare` init container puts the `hy_memory` plugin in
+each profile's `plugins/` directory (three files fetched from the fork at a
+pinned commit) and sets `memory.provider: hy_memory` in the profile config, so
+the provider is wired before the gateway starts. The venv is provisioned once
+on the data volume (`/opt/data/.venvs/hy-memory`), which keeps the image small.
+
+`ollama:` is the embedder hyMemory talks to (`/v1`, OpenAI-compatible). The
+model is pulled by a second container in the same pod on first start. Set
+`hyMemory.embedder.baseUrl` to an Ollama that already exists and turn this off.
+
+    hyMemory:
+      userId: rodrigo
+      agentId: valeria
+      embedder:
+        model: bge-m3      # keep in sync with ollama.model
+        dims: 1024         # the collection is sized on first write
+
+## How the Service is exposed
+
+The chart default is `service.type: ClusterIP`: the API (8642) and the
+dashboard (9119) are reachable only inside the cluster. `LoadBalancer` and
+`NodePort` are opt-in — on k3s `LoadBalancer` is answered by the built-in
+servicelb (klipper), which is also what a k3d port mapping targets. Use
+`ingress:` (see above) when you want HTTP routing rather than a raw load
+balancer, or `kubectl port-forward` for an occasional session.
 
 ## Reach it from another host
 

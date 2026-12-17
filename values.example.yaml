@@ -32,6 +32,64 @@ configPublish:
   intervalSeconds: 30
   # allowLiteralKeys: not-needed
 
+# Backends the chart can bring up itself. Both are ON by default (a plain
+# install gets working web extraction and recall); set enabled: false and point
+# the agent at a stack that already exists in the namespace instead.
+#
+#   firecrawl — api + playwright-service + redis + rabbitmq + nuq-postgres.
+#               Passed to the agent as FIRECRAWL_API_URL.
+#   hyMemory  — recall service as a sidecar on loopback (its API has no auth),
+#               plus the hy_memory Hermes plugin fetched at prepare time and
+#               selected in every profile's config.
+#   ollama    — the embedder hyMemory needs; the model is pulled on first start.
+firecrawl:
+  enabled: true
+  apiPort: 3002
+  postgres:
+    size: 5Gi
+    # storageClass: local-path-retain
+
+hyMemory:
+  enabled: true
+  userId: default
+  agentId: hermes
+  embedder:
+    model: bge-m3
+    dims: 1024
+    # Empty = the Ollama this chart renders (ollama.enabled). Point it at an
+    # existing one and turn `ollama` off:
+    # baseUrl: http://ollama.hermes-agent.svc.cluster.local:11434
+
+ollama:
+  enabled: true
+  model: bge-m3
+  size: 5Gi
+  # storageClass: local-path-retain
+
+# How the Service is exposed. ClusterIP is the default: nothing outside the
+# cluster reaches the API or the dashboard. LoadBalancer / NodePort are a
+# deliberate choice (k3s servicelb, a cloud LB, a bare-metal one).
+service:
+  type: ClusterIP
+  port: 8642
+
+# Ingress for both surfaces — separate hosts, or two paths on one host. The
+# dashboard rule is only rendered when `dashboard.enabled` is true, the API rule
+# only when `apiServer.enabled` is.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  tls: []
+  api:
+    enabled: true
+    host: hermes-api.example.com
+    path: /
+  dashboard:
+    enabled: true
+    host: hermes.example.com
+    path: /
+
 existingSecrets:
   - hermes-void-env
 
