@@ -92,13 +92,17 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -eu
-          args=""
+          # The per-architecture results are the positional sources; `--append`
+          # would instead mean "append to the manifest list already published at
+          # the destination tag", which does not exist on a fresh tag.
+          sources=""
           while read -r arch digest; do
             [ -n "$digest" ] || continue
-            args="${args} --append ${IMAGE}@${digest}"
+            sources="${sources} ${IMAGE}@${digest}"
           done < digests.txt
+          [ -n "${sources}" ] || { echo "no per-architecture digests collected" >&2; exit 1; }
           # shellcheck disable=SC2086
-          docker buildx imagetools create ${args} \
+          docker buildx imagetools create ${sources} \
             --tag "${IMAGE}:${TAG}" \
             --tag "${IMAGE}:latest"
           docker buildx imagetools inspect "${IMAGE}:${TAG}"
