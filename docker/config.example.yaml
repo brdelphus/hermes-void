@@ -1,0 +1,24 @@
+# Seed for the default profile's config.yaml.
+#
+# prepare.sh copies this file to /opt/data/config.yaml (a named volume) when the
+# profile has no config yet. After that the live file is what matters: Hermes
+# rewrites it on its own (schema migrations, `hermes config set`). Edit it in
+# the container:
+#
+#   docker compose exec hermes hermes config set agent.max_turns 200
+#   docker compose exec hermes hermes config edit
+model:
+  default: deepseek-v4-flash
+  provider: deepseek
+toolsets:
+  - hermes-cli
+agent:
+  max_turns: 150
+  tool_use_enforcement: auto
+web:
+  backend: firecrawl
+telegram:
+  require_mention: true
+  typing_indicator: true
+gateway:
+  multiplex_profiles: true

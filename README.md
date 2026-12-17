@@ -41,6 +41,8 @@ What the chart gives you:
   Gateway API HTTPRoute** can route the API (8642) and the dashboard (9119)
   separately.
 - **No secrets in the chart**: credentials come from Secrets you create.
+- **Or no Kubernetes at all**: `docker/` is a Compose stack with the same image
+  and the same layout — see [docker/README.md](docker/README.md).
 
 ## Layout
 
@@ -51,6 +53,7 @@ What the chart gives you:
     image/hermes-run.sh         supervises the dashboard next to the main process
     skills/                     skills built into the image and installed per profile
     chart/                      the hermes-void Helm chart
+    docker/                     Docker Compose stack with the same layout (no k8s)
     values.example.yaml         documented, generic values (copy to values.local.yaml)
     scripts/build-local.sh      build + push the image for amd64 and arm64 (manifest list)
     scripts/register-binfmt.sh  register qemu-aarch64-static for cross-arch builds

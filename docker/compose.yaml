@@ -1,0 +1,213 @@
+# Hermes Agent on Void Linux — Docker Compose stack.
+#
+# Same image and the same layout the Helm chart installs, without Kubernetes:
+# one data volume at /opt/data, a `prepare` step that bootstraps it, the
+# gateway, the Hy-Memory recall sidecar (sharing the gateway's network
+# namespace, so it stays on 127.0.0.1 exactly like in the chart), the Ollama
+# that embeds for it and the Firecrawl stack for web extraction.
+#
+#   cp .env.example .env    # then fill in the credentials
+#   docker compose up -d
+#
+# Every optional piece can be dropped by deleting it from the file; the
+# defaults below match the chart (everything on).
+name: hermes
+
+x-image: &image ${HERMES_IMAGE:-ghcr.io/brdelphus/hermes-void:v1.0.6-void9}
+x-ollama-image: &ollama_image ${OLLAMA_IMAGE:-ollama/ollama:latest}
+x-restart: &restart unless-stopped
+
+services:
+  # Bootstraps the data volume: clones the pinned Hermes ref into
+  # /opt/data/hermes, syncs the venv, installs the PM stores, builds the
+  # dashboard SPA, installs the bundled skills and wires the hy_memory plugin.
+  # It runs to completion before the gateway starts, and is a no-op afterwards.
+  prepare:
+    image: *image
+    entrypoint: ["/bin/sh", "/bootstrap/prepare.sh"]
+    environment:
+      HERMES_HOME: /opt/data
+      HOME: /opt/data
+      HERMES_REF: ${HERMES_REF:-v1.0.6}
+      HERMES_REPO: ${HERMES_REPO:-https://github.com/NousResearch/hermes-agent.git}
+      HY_PLUGIN_REPO: ${HY_PLUGIN_REPO:-brdelphus/Hy-Memory}
+      HY_PLUGIN_REF: ${HY_PLUGIN_REF:-d8138b501a755f662a024f7e8eb879613eabf1d3}
+    volumes:
+      - hermes-data:/opt/data
+      - ./prepare.sh:/bootstrap/prepare.sh:ro
+      - ./config.example.yaml:/seed/config.yaml:ro
+    restart: "no"
+
+  hermes:
+    image: *image
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    env_file: [.env]
+    environment:
+      HERMES_HOME: /opt/data
+      HOME: /opt/data
+      API_SERVER_HOST: 0.0.0.0
+      API_SERVER_PORT: "8642"
+      HERMES_DASHBOARD: ${HERMES_DASHBOARD:-1}
+      HERMES_DASHBOARD_HOST: 0.0.0.0
+      HERMES_DASHBOARD_PORT: "9119"
+      # Hy-Memory sidecar: it shares this container's network namespace, so it
+      # answers on loopback and is never published anywhere.
+      HY_MEMORY_URL: http://127.0.0.1:19527
+      HY_MEMORY_USER_ID: ${HY_MEMORY_USER_ID:-default}
+      HY_MEMORY_AGENT_ID: ${HY_MEMORY_AGENT_ID:-hermes}
+      HY_MEMORY_AUTO_RECALL: "true"
+      HY_MEMORY_AUTO_CAPTURE: "true"
+      HY_MEMORY_LIMIT: "6"
+      HY_MEMORY_MIN_SCORE: "0.4"
+      HY_MEMORY_TIMEOUT: "30"
+      FIRECRAWL_API_URL: http://firecrawl-api:3002
+    volumes:
+      - hermes-data:/opt/data
+    ports:
+      - "${HERMES_BIND:-127.0.0.1}:${HERMES_API_PORT:-8642}:8642"              # api_server
+      - "${HERMES_BIND:-127.0.0.1}:${HERMES_DASHBOARD_PORT:-9119}:9119"        # web dashboard
+    restart: *restart
+
+  # Sidecar: the Hy-Memory service has no authentication, so it binds 127.0.0.1
+  # and only shares the gateway's network namespace — nothing to expose.
+  hy-memory:
+    image: *image
+    depends_on:
+      hermes:
+        condition: service_started
+    network_mode: "service:hermes"
+    entrypoint: ["/bin/sh", "/bootstrap/hy-memory.sh"]
+    env_file: [.env]
+    environment:
+      HERMES_HOME: /opt/data
+      HOME: /opt/data
+      MEMORY_PORT: "19527"
+      MEMORY_USER_ID: ${HY_MEMORY_USER_ID:-default}
+      MEMORY_AGENT_ID: ${HY_MEMORY_AGENT_ID:-hermes}
+      MEMORY_LLM_API_KEY_ENV: DEEPSEEK_API_KEY
+      MEMORY_LLM_MODEL: ${MEMORY_LLM_MODEL:-deepseek-chat}
+      MEMORY_LLM_BASE_URL: ${MEMORY_LLM_BASE_URL:-https://api.deepseek.com}
+      MEMORY_EMBEDDER_MODEL: ${OLLAMA_MODEL:-bge-m3}
+      MEMORY_EMBEDDER_BASE_URL: ${MEMORY_EMBEDDER_BASE_URL:-http://ollama:11434/v1}
+      MEMORY_EMBEDDING_DIMS: ${MEMORY_EMBEDDING_DIMS:-1024}
+      MEMORY_PACKAGE: ${MEMORY_PACKAGE:-hy-memory==2.0.17}
+      MEMORY_PYTHON: ${MEMORY_PYTHON:-3.12}
+    volumes:
+      - hermes-data:/opt/data
+      - ./hy-memory.sh:/bootstrap/hy-memory.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -m 5 http://127.0.0.1:19527/healthz >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 60s
+    restart: *restart
+
+  # Embedder for Hy-Memory. Drop this pair and point MEMORY_EMBEDDER_BASE_URL at
+  # an Ollama that already exists.
+  ollama:
+    image: *ollama_image
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "2"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: *restart
+
+  # The server image does not pull models on its own: pull once and exit.
+  ollama-pull:
+    image: *ollama_image
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: ${OLLAMA_MODEL:-bge-m3}
+    entrypoint: ["/bin/sh", "-c"]
+    # $$ escapes compose interpolation: the shell inside expands it.
+    command: ['ollama pull "$$MODEL" && echo "[ollama-pull] $$MODEL ready"']
+    restart: "no"
+
+  # Web extraction: the self-hosted Firecrawl stack.
+  firecrawl-api:
+    image: ${FIRECRAWL_API_IMAGE:-ghcr.io/firecrawl/firecrawl:latest}
+    command: ["node", "dist/src/harness.js", "--start-docker"]
+    environment:
+      REDIS_URL: redis://firecrawl-redis:6379
+      REDIS_RATE_LIMIT_URL: redis://firecrawl-redis:6379
+      PLAYWRIGHT_MICROSERVICE_URL: http://firecrawl-playwright:3000/scrape
+      NUQ_RABBITMQ_URL: amqp://firecrawl-rabbitmq:5672
+      POSTGRES_HOST: firecrawl-postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hermes}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      HOST: 0.0.0.0
+      PORT: "3002"
+      WORKER_PORT: "3005"
+      ENV: local
+    depends_on:
+      firecrawl-redis:
+        condition: service_started
+      firecrawl-rabbitmq:
+        condition: service_started
+      firecrawl-postgres:
+        condition: service_healthy
+      firecrawl-playwright:
+        condition: service_started
+    # Not published: the agent reaches it as http://firecrawl-api:3002 on the
+    # compose network. Publish it here if you want to hit the API from the host.
+    restart: *restart
+
+  firecrawl-playwright:
+    image: ${FIRECRAWL_PLAYWRIGHT_IMAGE:-ghcr.io/firecrawl/playwright-service:latest}
+    environment:
+      PORT: "3000"
+      MAX_CONCURRENT_PAGES: "${MAX_CONCURRENT_PAGES:-10}"
+    restart: *restart
+
+  firecrawl-redis:
+    image: ${FIRECRAWL_REDIS_IMAGE:-redis:8-alpine}
+    command: ["redis-server", "--bind", "0.0.0.0"]
+    restart: *restart
+
+  firecrawl-rabbitmq:
+    image: ${FIRECRAWL_RABBITMQ_IMAGE:-rabbitmq:3-management}
+    command: ["rabbitmq-server"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: *restart
+
+  firecrawl-postgres:
+    image: ${FIRECRAWL_POSTGRES_IMAGE:-ghcr.io/firecrawl/nuq-postgres:latest}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hermes}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+    volumes:
+      - firecrawl-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: *restart
+
+volumes:
+  hermes-data:
+  ollama-data:
+  firecrawl-pg:

@@ -11,3 +11,6 @@ build-ctx/
 # Compiled python caches inside the skills shipped with the image.
 __pycache__/
 *.pyc
+
+# Local compose credentials.
+docker/.env
