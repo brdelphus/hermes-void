@@ -1,5 +1,6 @@
-> A Hermes agent that **actually works, on Kubernetes**: one `helm install`
-> gives you the agent, its backends, and a way in for your mobile or desktop.
+> A Hermes agent that **actually works**, on Kubernetes or Docker: one
+> `helm install` (or `docker compose up`) gives you the agent, its backends and
+> a way in for your mobile or desktop.
 
 # hermes-void
 
