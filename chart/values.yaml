@@ -159,7 +159,12 @@ configPublish:
 persistence:
   enabled: true
   existingClaim: ""
-  size: 5Gi
+  # Room for what the bootstrap installs on the volume: the Hermes checkout and
+  # its venv (~0.8 GB), the PM tool closure (~1.5 GB — ffmpeg, chromium, node,
+  # python), the extra venvs (~0.3 GB) and the working space the installs need
+  # (uv cache, pnpm store). 5Gi fits a baked image; a slim image installing its
+  # own dependencies needs more, and the agent's sessions/memory grow on top.
+  size: 10Gi
   accessMode: ReadWriteOnce
   # Empty = the cluster default StorageClass. Prefer a class whose PVs are
   # Retain: with a Delete reclaim policy the PV (and the agent's memory or

@@ -71,14 +71,27 @@ What the chart gives you:
   it back to false). An existing `/opt/data/config.yaml` from an older layout is
   migrated into the config volume before the seed is considered.
 - **Hermes is a git install on the data volume** (`/opt/data/hermes/src` +
-  `.venv`). The image carries a seed at `/opt/hermes/seed` (the repo cloned from
-  git, with `.git` kept, so Hermes reports `Install method: git`); the init
-  container copies it onto an empty volume and reconciles an existing checkout
-  to the image's commit when `hermes.syncFromImage` is true. Upgrades:
+  `.venv`), and the dependencies are installed there too — by the `prepare`
+  initContainer, once per empty volume:
+  1. `git clone --depth 1 --branch bootstrap.ref bootstrap.repo` (the repo keeps
+     its `.git`, so Hermes reports `Install method: git`),
+  2. `uv sync --frozen --no-dev --link-mode=copy --extra ...` (`bootstrap.uvExtras`),
+  3. `hermes pm install --tools-only`, then `--extra <name>` per
+     `bootstrap.pmExtras` — the tool closure (ffmpeg, chromium, node, pnpm,
+     python, ripgrep, cua-driver) and the isolated venvs Hermes manages itself,
+  4. the dashboard SPA, built with the PM-managed node (a distro node is not
+     accepted — the dashboard only trusts its own build),
+  5. `uname -m` written next to each store as an architecture marker: a store
+     built for another platform is rebuilt, never trusted.
+  That needs **HTTPS egress from the pod** to the git host, PyPI and the npm
+  registry, and takes minutes on a fresh volume; every later start finds the
+  markers and skips it. A **baked image** (`BAKE_DEPS=true`) carries the finished
+  checkout and stores at `/opt/hermes/seed*` and the init container just copies
+  them — use it where pods have no egress. Upgrades:
   - bump `image.tag` + `helm upgrade` (deterministic: image = version), or
   - `hermes update` inside the pod (pulls upstream and re-syncs the venv on the
     volume), then set `hermes.syncFromImage: false` so the next image bump does
-    not overwrite that.
+    not overwrite that (and with a slim image, bump `bootstrap.ref` instead).
 - **Skills have their own PVC**, one subdirectory per profile. On the first
   start after the split, an empty `/skills/<profile>` inherits the skills from
   the old location on the data volume.
@@ -127,6 +140,26 @@ On GitHub (`.github/workflows/image.yml`): pushing a `v*` tag builds
 `linux/amd64,linux/arm64` with buildx and pushes to `ghcr.io/<owner>/<repo>`
 using the workflow's own `GITHUB_TOKEN`. No registry credentials to store.
 
+The workflow can also be dispatched by hand with two build profiles:
+
+    gh workflow run image.yml -f tag=v1.0.6-void7                  # slim runtime
+    gh workflow run image.yml -f tag=v1.0.6-void7 -f bake=true     # -> <tag>-baked
+    gh workflow run image.yml -f tag=v1.0.6-void7 -f toolbox=full  # -> <tag>-tools
+
+- `BAKE_DEPS=false` (default, the plain tag) — Void + python3 + uv + git +
+  kubectl/helm. The chart installs Hermes and its dependency stores on the
+  volume. Small image, pods need egress.
+- `BAKE_DEPS=true` (`-baked`) — checkout, PM stores and dashboard build are
+  inside the image (~2 GB). No egress needed; every node pulls and stores it.
+- `TOOLBOX=full` (`-tools`) — adds the cloud/IaC utility layers on top.
+
+Measured on the published tags: the slim image is **478 MB compressed** (`amd64`,
+456 MiB; `arm64` 446 MiB), against 1.93 GB for the baked one. Installing
+Hermes on an empty data volume takes about **5 minutes** (clone + uv sync + PM
+stores + dashboard build, ~2.6 GB on the volume); the next pod start does
+nothing and is ready in ~20 s, because every store is stamped with `uname -m`
+and the init container leaves a matching one alone.
+
 The host arch builds natively; a foreign arch runs under `binfmt_misc` +
 `qemu-*-static`. Expect 30-45 min for a cold arm64 build on an x86_64 host; the
 layer cache keeps later builds to what changed.
@@ -148,13 +181,21 @@ builder's own loader, so the Void binaries unpacked from the ROOTFS die against
 the builder's glibc (`xbps-install: version 'GLIBC_2.38' not found`). podman and
 buildx both execute each `RUN` inside the rootfs under emulation.
 
-## Operator toolbox inside the image
+## What is in the image
 
-Void packages: `terraform`, `packer`, `kubectl`, `helm`, `kustomize`, `doctl`,
-`k9s`, `jq`, `yq`, `ripgrep`, `fd`, `fzf`, `bat`, `delta`, `jless`, `httpie`,
-`sops`, `age`, `gnupg`, `restic`, `skopeo`, `sqlite`, `git`, `openssh`, `rsync`,
-`tmux`, `strace`, `tcpdump`, `iproute2`, `bind-utils`, `whois`, `mtr`, `iperf3`,
-`htop`, `ncdu`, `dust`, `parallel`, `uv`, `python3`...
+Always: the Void base with `python3`, `uv`, `base-devel` (a couple of locked
+dependencies still compile on arm64), `git`, `curl`, `jq`, `yq`, `ripgrep`, `fd`,
+`sqlite`, `tini`, the X11 client libraries (a headless browser driver refuses to
+start without `libX11.so.6`) and upstream `kubectl` + `helm`, sha256-verified per
+architecture.
+
+With `TOOLBOX=full` only: `terraform`, `packer`, `kustomize`, `doctl`, `k9s`,
+`sops`, `age`, `gnupg`, `restic`, `skopeo`, `fzf`, `bat`, `delta`, `jless`,
+`httpie`, `vim`, `nano`, `tmux`, `tree`, `strace`, `tcpdump`, `netcat`, `socat`,
+`iproute2`, `bind-utils`, `whois`, `mtr`, `iperf3`, `htop`, `ncdu`, `dust`,
+`parallel`, `openssh`, `rsync`, `sudo`, plus the `awscli` v2 installer and
+`azure-cli` / `oci-cli` in their own venvs on a uv-managed Python 3.12 (the
+system Python is 3.14 and azure-cli does not support it).
 
 Upstream binaries Void does not package, all version-pinned and sha256-verified
 per architecture: `kubectl`, `helm`, `terraform`, `packer` (same versions Void

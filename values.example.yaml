@@ -15,6 +15,17 @@ image:
 # Publish the pod's live config.yaml back to a ConfigMap (see README).
 # The sidecar strips the values that come from the Secret into ${VAR} refs and
 # writes the rest to <fullname>-config-live, a ConfigMap the pod owns.
+# Bootstrap of the Hermes checkout (see chart/values.yaml for the full comment).
+# A slim image (the default tag) carries no checkout: the prepare init container
+# clones it, installs the PM stores and builds the dashboard — HTTPS egress from
+# the pod, once per empty data volume.
+bootstrap:
+  repo: https://github.com/NousResearch/hermes-agent.git
+  ref: v1.0.6
+  uvExtras: [firecrawl, messaging, uvloop]
+  pmExtras: [web]
+  buildDashboard: true
+
 configPublish:
   enabled: true
   # configMapName: hermes-hermes-void-config-live
@@ -55,7 +66,7 @@ extraEnv:
 # data too.
 persistence:
   enabled: true
-  size: 5Gi
+  size: 10Gi
   storageClass: ""
   keep: true
 
