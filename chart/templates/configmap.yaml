@@ -84,7 +84,11 @@ data:
     {{- end }}
 
     # Hermes is a git checkout on the volume so `hermes update` inside the pod
-    # persists across restarts. The image carries the seed at /opt/hermes/seed.
+    # persists across restarts. Two kinds of image can show up here: a baked one,
+    # which carries a ready seed at /opt/hermes/seed (checkout + venv), and a
+    # slim one, which carries nothing and lets this script clone the pinned ref
+    # and build the venv. Both end with the same tree in the same place, so the
+    # rest of the chart never cares which image produced it.
     SEED=/opt/hermes/seed
     CHECKOUT="$DATA/hermes"
     # A checkout seeded by an image for another platform cannot run here: the
@@ -99,13 +103,31 @@ data:
       echo "prepare: re-seeding hermes checkout for $host_arch (seed=$seed_arch volume=$vol_arch)"
       rm -rf "$CHECKOUT/src" "$CHECKOUT/.venv" "$CHECKOUT/ARCH"
     fi
+    if [ -d "$SEED/src" ] && [ -n "$seed_arch" ] && [ "$seed_arch" != "$host_arch" ]; then
+      echo "prepare: this image's seed is for $seed_arch and the node is $host_arch; use the slim image so the checkout is built here" >&2
+      exit 1
+    fi
     if [ ! -d "$CHECKOUT/src/.git" ]; then
-      echo "prepare: seeding hermes git checkout from the image"
       mkdir -p "$CHECKOUT"
-      cp -a "$SEED/src" "$CHECKOUT/src"
-      cp -a "$SEED/.venv" "$CHECKOUT/.venv"
-      if [ -n "$seed_arch" ]; then echo "$seed_arch" > "$CHECKOUT/ARCH"; fi
-    elif [ "{{ .Values.hermes.syncFromImage }}" = "true" ]; then
+      if [ -d "$SEED/src" ]; then
+        echo "prepare: seeding hermes git checkout from the image"
+        rm -rf "$CHECKOUT/src" "$CHECKOUT/.venv"
+        cp -a "$SEED/src" "$CHECKOUT/src"
+        cp -a "$SEED/.venv" "$CHECKOUT/.venv"
+      else
+        # Slim image: the checkout and its venv are built here, against the
+        # pinned upstream ref, from the repo's own uv.lock (plain pip cannot
+        # resolve this graph — the project overrides pillow through
+        # [tool.uv] override-dependencies).
+        echo "prepare: cloning hermes {{ .Values.bootstrap.ref }} into $CHECKOUT/src"
+        rm -rf "$CHECKOUT/src" "$CHECKOUT/.venv"
+        git clone --depth 1 --branch "{{ .Values.bootstrap.ref }}" "{{ .Values.bootstrap.repo }}" "$CHECKOUT/src"
+        (
+          cd "$CHECKOUT/src"
+          UV_CACHE_DIR="$DATA/.cache/uv" uv sync --frozen --no-dev --link-mode=copy{{ range .Values.bootstrap.uvExtras }} --extra {{ . }}{{ end }}
+        )
+      fi
+    elif [ "{{ .Values.hermes.syncFromImage }}" = "true" ] && [ -d "$SEED/src" ]; then
       seed_head=$(git -C "$SEED/src" rev-parse HEAD 2>/dev/null || echo none)
       vol_head=$(git -C "$CHECKOUT/src" rev-parse HEAD 2>/dev/null || echo none)
       if [ "$seed_head" != "$vol_head" ]; then
@@ -115,31 +137,55 @@ data:
         cp -a "$SEED/.venv" "$CHECKOUT/.venv"
       fi
     fi
-    if [ -n "$seed_arch" ]; then echo "$seed_arch" > "$CHECKOUT/ARCH"; fi
+    if [ -n "$seed_arch" ] && [ "$seed_arch" = "$host_arch" ]; then echo "$seed_arch" > "$CHECKOUT/ARCH"; else echo "$host_arch" > "$CHECKOUT/ARCH"; fi
 
-    # PM stores: the image bakes the tool closure in /opt/hermes/seed-tools
-    # (ffmpeg, node, pnpm, ripgrep, chromium, cua-driver) and the `web` venv in
-    # /opt/hermes/seed-installs. Seeding them means a pod start never downloads a
-    # toolchain or compiles a venv — and the copy matches the platform, unlike a
-    # store an earlier pod built for another architecture. The marker is
-    # `uname -m`, so an unknown store is rebuilt from the image, never trusted.
-    for store in tools installs; do
-      if [ -d "/opt/hermes/seed-$store" ]; then
+    # PM stores: the Hermes package manager keeps the tool closure in
+    # $HERMES_HOME/tools (ffmpeg, node, npm, pnpm, python, ripgrep, chromium,
+    # cua-driver) and each installed extra in $HERMES_HOME/installs/<key>/.
+    # A baked image ships both (/opt/hermes/seed-tools, /opt/hermes/seed-installs)
+    # and they are copied; a slim image has neither, so `hermes pm install` runs
+    # here. Either way the marker is `uname -m`: a store built for another
+    # platform is rebuilt, never trusted. --tools-only must run before the extras
+    # (an extra alone aborts with "tools not on PATH before venv sync").
+    if [ -x "$CHECKOUT/.venv/bin/hermes" ]; then
+      for store in tools installs; do
         store_arch=$(cat "$DATA/$store/ARCH" 2>/dev/null || echo "")
-        if [ "$store_arch" != "$host_arch" ]; then
-          rm -rf "$DATA/$store"
+        if [ "$store_arch" = "$host_arch" ]; then continue; fi
+        rm -rf "$DATA/$store"
+        if [ -d "/opt/hermes/seed-$store" ]; then
           cp -a "/opt/hermes/seed-$store" "$DATA/$store"
-          echo "$host_arch" > "$DATA/$store/ARCH"
           echo "prepare: seeded pm $store from the image ($host_arch)"
+        else
+          echo "prepare: installing pm $store from the network ($host_arch)"
+          if [ "$store" = tools ]; then
+            HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm install --tools-only
+          else
+            HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" pm install{{ range .Values.bootstrap.pmExtras }} --extra {{ . }}{{ end }}
+          fi
         fi
-      elif [ -d "$DATA/$store" ]; then
-        store_arch=$(cat "$DATA/$store/ARCH" 2>/dev/null || echo "")
-        if [ "$store_arch" != "$host_arch" ]; then
-          rm -rf "$DATA/$store"
-          echo "prepare: dropped pm $store for '${store_arch}' (host $host_arch)"
-        fi
-      fi
-    done
+        echo "$host_arch" > "$DATA/$store/ARCH"
+      done
+    else
+      echo "prepare: no hermes in $CHECKOUT/.venv — skipping pm stores" >&2
+    fi
+
+    # Dashboard SPA. A baked image compiles it into the tree; a slim one has no
+    # node until the PM closure lands, so the build runs here, once per volume,
+    # with the node Hermes installed itself (a distro node is not accepted —
+    # the dashboard only trusts a build made by its own PM-managed node, so
+    # skipping this would rebuild on every start).
+    DIST="$CHECKOUT/src/hermes_cli/web_dist"
+    if [ "{{ .Values.bootstrap.buildDashboard }}" = "true" ] && [ ! -s "$DIST/index.html" ] && [ -x "$CHECKOUT/.venv/bin/python" ]; then
+      echo "prepare: building the dashboard SPA"
+      (
+        cd "$CHECKOUT/src"
+        HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/python" -c 'import sys; from pathlib import Path; from hermes_cli.main_web_build import _build_web_ui; sys.exit(0 if _build_web_ui(Path(sys.argv[1]), fatal=True) else 1)' "$CHECKOUT/src/web"
+      ) || { echo "prepare: the dashboard build failed" >&2; exit 1; }
+      test -s "$DIST/index.html"
+      rm -rf "$CHECKOUT/src/node_modules" "$CHECKOUT/src/web/node_modules" \
+             "$CHECKOUT/src/ui-tui/node_modules" "$CHECKOUT/src/apps/"*/node_modules
+      echo "prepare: dashboard SPA built ($(du -sh "$DIST" | cut -f1))"
+    fi
 
     # Skills volume: one subdirectory per profile, mounted later with subPath.
     # A profile whose subdirectory is still empty inherits whatever skills sat

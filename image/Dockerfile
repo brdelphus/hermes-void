@@ -6,9 +6,10 @@
 # them without /proc, /sys, /dev and /run: the container runtime provides those
 # at run time anyway, and some builders refuse to chown them.
 #
-# The image ships an operator toolbox (Kubernetes, IaC, cloud CLIs, JSON/YAML,
-# secrets, Python) so the agent can work on the cluster it runs in. Every
-# downloaded binary is version-pinned and sha256-verified, per architecture.
+# Every downloaded binary is version-pinned and sha256-verified, per
+# architecture. What lands in the image is a build profile: BAKE_DEPS (is Hermes
+# itself inside the image, or installed onto the volume by the chart's init
+# container) and TOOLBOX (operator tooling on top of the runtime).
 #
 # Build for one architecture with --platform linux/arm64 or linux/amd64; the
 # ROOTFS in the build context is named void-<TARGETARCH>-ROOTFS.tar.gz.
@@ -18,6 +19,20 @@ ARG TARGETARCH=arm64
 FROM scratch
 
 ARG TARGETARCH
+
+# Build profiles.
+#
+# BAKE_DEPS=false (default) — the image is the runtime only: Void + python3 + uv
+# + git + kubectl/helm. The chart's `prepare` initContainer clones Hermes onto the
+# volume and runs `uv sync` + `hermes pm install` there, so the image stays small
+# and the dependency store matches the node that runs the pod.
+# BAKE_DEPS=true — checkout, PM stores and the dashboard build are baked into the
+# image (the multi-GB image) for clusters whose pods have no egress.
+#
+# TOOLBOX=full adds the operator toolbox (cloud CLIs, IaC, k8s utilities) on top
+# of the runtime; TOOLBOX=slim (default) keeps kubectl and helm only.
+ARG BAKE_DEPS=false
+ARG TOOLBOX=slim
 
 # Repacked ROOTFS, named by build platform (arm64 | amd64).
 ADD void-${TARGETARCH}-ROOTFS.tar.gz /
@@ -52,14 +67,22 @@ RUN xbps-install -Syu xbps && \
         base-devel \
         python3 python3-pip python3-devel uv \
         bash sudo git curl wget ca-certificates openssh rsync \
-        unzip zip xz less vim nano tmux tree file which procps-ng psmisc lsof \
-        strace tcpdump netcat socat iproute2 bind-utils whois mtr iperf3 \
-        htop ncdu dust parallel \
-        jq yq ripgrep fd fzf bat delta jless httpie \
-        gnupg age sops restic sqlite skopeo k9s tzdata \
+        unzip zip xz less file which procps-ng psmisc lsof \
+        jq yq ripgrep fd sqlite tzdata tini \
         libffi-devel openssl-devel sqlite-devel libxml2-devel libxslt-devel libyaml-devel \
         libX11 libxcb libXau libXdmcp libXext libXrender libXi libXtst libxkbcommon && \
     rm -rf /var/cache/xbps
+
+# Operator toolbox: the shell/CLI inventory a Hermes agent uses on the machine it
+# runs in (editors, secrets, snapshots, cloud and k8s utilities). Optional — it
+# is the bulk of the non-Hermes layers, and the gateway runs fine without it.
+RUN if [ "${TOOLBOX}" = "full" ]; then \
+      xbps-install -Sy \
+        vim nano tmux tree strace tcpdump netcat socat iproute2 bind-utils \
+        whois mtr iperf3 htop ncdu dust parallel \
+        fzf bat delta jless httpie gnupg age sops restic skopeo k9s kustomize doctl \
+      && rm -rf /var/cache/xbps; \
+    fi
 
 # The X11 client libraries are not for a desktop session: `hermes pm install`
 # ships cua-driver and chromium, and both refuse to start without libX11.so.6
@@ -95,16 +118,25 @@ RUN set -eux; \
     echo "${helm_sha}  helm.tgz" | sha256sum -c -; \
     tar -xzf helm.tgz; \
     install -m 0755 "linux-${TARGETARCH}/helm" /usr/local/bin/helm; \
-    curl -fsSL --retry 3 -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip"; \
-    echo "${terraform_sha}  terraform.zip" | sha256sum -c -; \
-    unzip -q terraform.zip -d /usr/local/bin terraform; \
-    curl -fsSL --retry 3 -o packer.zip "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_${TARGETARCH}.zip"; \
-    echo "${packer_sha}  packer.zip" | sha256sum -c -; \
-    unzip -q packer.zip -d /usr/local/bin packer; \
-    chmod 0755 /usr/local/bin/terraform /usr/local/bin/packer; \
-    rm -rf /tmp/kubectl /tmp/helm.tgz "/tmp/linux-${TARGETARCH}" /tmp/terraform.zip /tmp/packer.zip
+    rm -rf /tmp/kubectl /tmp/helm.tgz "/tmp/linux-${TARGETARCH}"; \
+    if [ "${TOOLBOX}" = "full" ]; then \
+      cd /tmp; \
+      curl -fsSL --retry 3 -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip"; \
+      echo "${terraform_sha}  terraform.zip" | sha256sum -c -; \
+      unzip -q terraform.zip -d /usr/local/bin terraform; \
+      curl -fsSL --retry 3 -o packer.zip "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_${TARGETARCH}.zip"; \
+      echo "${packer_sha}  packer.zip" | sha256sum -c -; \
+      unzip -q packer.zip -d /usr/local/bin packer; \
+      chmod 0755 /usr/local/bin/terraform /usr/local/bin/packer; \
+      rm -f /tmp/terraform.zip /tmp/packer.zip; \
+    fi
 
-# Hermes itself: pinned uv sync against the repo's uv.lock. Plain pip cannot
+# Hermes itself, when BAKE_DEPS=true (baked profile). With the default
+# BAKE_DEPS=false the chart's init container does exactly this on the volume:
+# `git clone` the pinned ref, `uv sync`, `hermes pm install`, and builds the
+# dashboard with the PM-managed node. What follows only runs in the baked build.
+#
+# Pinned uv sync against the repo's uv.lock. Plain pip cannot
 # build this graph — browser-harness pins pillow==12.3.0 while the project
 # overrides it to 13.0.0 through [tool.uv] override-dependencies.
 # The package refuses to build a wheel or sdist on purpose (setup.py guard:
@@ -140,6 +172,7 @@ RUN set -eux; \
 ARG HERMES_REPO=https://github.com/NousResearch/hermes-agent.git
 ARG HERMES_REF=v1.0.6
 RUN set -eux; \
+    if [ "${BAKE_DEPS}" = "true" ]; then \
     mkdir -p /opt/data/hermes; \
     git clone --depth 1 --branch "${HERMES_REF}" "${HERMES_REPO}" /opt/data/hermes/src; \
     cd /opt/data/hermes/src; \
@@ -154,7 +187,9 @@ RUN set -eux; \
     uname -m > /opt/hermes/seed-installs/ARCH; \
     mv /opt/data/tools /opt/hermes/seed-tools; \
     uname -m > /opt/hermes/seed-tools/ARCH; \
-    rm -rf /opt/data; mkdir -p /opt/data
+    rm -rf /opt/data; \
+    fi; \
+    mkdir -p /opt/data /opt/hermes/bin
 
 # Web dashboard (SPA) compiled into the image so `hermes dashboard` serves it
 # as-is: at run time nothing may need node or pnpm. Without this layer the
@@ -170,6 +205,7 @@ RUN set -eux; \
 ARG NODE_VERSION=26.12.1
 ARG PNPM_VERSION=12.15.0
 RUN set -eux; \
+    test -d /opt/hermes/seed/src || exit 0; \
     case "${TARGETARCH}" in \
       arm64) node_sha=42aa04922591ee5d4dbc7740d452621acf28508239daa512f5ee8c47ee224fdb; node_arch=linux-arm64;; \
       amd64) node_sha=6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd; node_arch=linux-x64;; \
@@ -197,21 +233,9 @@ COPY entrypoint.sh /usr/local/bin/hermes-entrypoint
 COPY hermes-run.sh /usr/local/bin/hermes-run
 RUN chmod 0755 /usr/local/bin/hermes-entrypoint /usr/local/bin/hermes-run && mkdir -p /opt/data
 
-# PID 1 needs a reaper. Hermes warns about it ("this process is PID 1 with no
-# init above it ... orphaned child processes will not be reaped and accumulate as
-# zombies"): the gateway spawns terminals and tool processes, and any grandchild
-# that outlives its parent would hang around until the pod dies. tini reaps them.
-# Installed in its own layer, after the venv: adding a package here must not
-# invalidate the multi-GB uv sync layer, or every tweak becomes a full upload.
-RUN xbps-install -Sy tini && rm -rf /var/cache/xbps
-
-# Cloud/k8s CLIs Void does not package as binaries. These live in layers of
-# their own, AFTER the venv, so adding or bumping one never invalidates the
-# multi-GB uv sync layer.
-RUN xbps-install -Sy kustomize doctl && rm -rf /var/cache/xbps
-
 ARG AWSCLI_VERSION=2.44.2
 RUN set -eux; \
+    if [ "${TOOLBOX}" != "full" ]; then exit 0; fi; \
     cd /tmp; \
     case "${TARGETARCH}" in \
       arm64) aws_arch=aarch64; aws_sha=cdd0573ef9b806a0509739f8bf4a500c6b754bfcebe72e3fe96c504e4634d56e;; \
@@ -231,6 +255,7 @@ RUN set -eux; \
 ARG AZURE_CLI_VERSION=2.94.1
 ARG OCI_CLI_VERSION=3.99.0
 RUN set -eux; \
+    if [ "${TOOLBOX}" != "full" ]; then exit 0; fi; \
     UV_PYTHON=3.12 UV_PYTHON_INSTALL_DIR=/opt/uv-python uv venv --python 3.12 /opt/azure-cli; \
     uv pip install --python /opt/azure-cli/bin/python --no-cache "azure-cli==${AZURE_CLI_VERSION}"; \
     ln -sf /opt/azure-cli/bin/az /usr/local/bin/az; \

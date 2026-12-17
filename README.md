@@ -116,11 +116,11 @@ Locally, with podman:
 
     export IMAGE=ghcr.io/you/hermes-void
     ./scripts/register-binfmt.sh          # once per boot, needs root (cross-arch only)
-    ./scripts/build-local.sh v1.0.6-void6 # builds amd64 + arm64, pushes a manifest list
+    ./scripts/build-local.sh v1.0.6-void7 # builds amd64 + arm64, pushes a manifest list
 
 `ARCHES="amd64"` restricts the build to one platform; `PUSH=0` builds without
 pushing. Each arch is pushed as `<IMAGE>:<tag>-<arch>` and then referenced by
-the manifest list `<IMAGE>:<tag>`, so `image.tag: v1.0.6-void6` works on both
+the manifest list `<IMAGE>:<tag>`, so `image.tag: v1.0.6-void7` works on both
 architectures.
 
 On GitHub (`.github/workflows/image.yml`): pushing a `v*` tag builds

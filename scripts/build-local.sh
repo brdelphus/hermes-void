@@ -23,7 +23,7 @@
 # *inside* the rootfs (under emulation for the foreign arch).
 set -eu
 
-TAG="${1:-v1.0.6-void6}"
+TAG="${1:-v1.0.6-void7}"
 # Upstream release cloned into the image; the tag names it after the void rev.
 HERMES_REF="${2:-${TAG%%-void*}}"
 IMAGE="${IMAGE:?set IMAGE to the image repository, e.g. ghcr.io/you/hermes-void}"

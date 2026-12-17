@@ -11,10 +11,19 @@ export HERMES_HOME="${HERMES_HOME:-/opt/data}"
 # safety net for a start that skipped the bootstrap.
 INSTALL="$HERMES_HOME/hermes"
 if [ ! -d "$INSTALL/src/.git" ]; then
-    echo "hermes-entrypoint: seeding the git checkout from /opt/hermes/seed"
-    mkdir -p "$INSTALL"
-    cp -a /opt/hermes/seed/src "$INSTALL/src"
-    cp -a /opt/hermes/seed/.venv "$INSTALL/.venv"
+    if [ -d /opt/hermes/seed/src ]; then
+        echo "hermes-entrypoint: seeding the git checkout from /opt/hermes/seed"
+        mkdir -p "$INSTALL"
+        cp -a /opt/hermes/seed/src "$INSTALL/src"
+        cp -a /opt/hermes/seed/.venv "$INSTALL/.venv"
+    else
+        # The slim image carries no checkout: the chart's `prepare` initContainer
+        # is what clones it onto the volume. Reaching this point means the pod
+        # started without it, and nothing here can install Hermes.
+        echo "hermes-entrypoint: no hermes checkout at $INSTALL and no seed in the image;" >&2
+        echo "  the prepare initContainer must run first (see the chart's bootstrap ConfigMap)." >&2
+        exit 1
+    fi
 fi
 export PATH="$INSTALL/.venv/bin:/opt/hermes/bin:${PATH}"
 

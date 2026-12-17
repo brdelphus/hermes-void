@@ -7,7 +7,7 @@
 
 image:
   repository: ghcr.io/your-org/hermes-void
-  tag: v1.0.6-void6
+  tag: v1.0.6-void7
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -22,6 +22,35 @@ replicaCount: 1
 # Set syncFromImage: false to keep an in-pod `hermes update` across upgrades.
 hermes:
   syncFromImage: true
+
+# Bootstrap of the Hermes checkout on the data volume, run by the `prepare`
+# initContainer. A baked image (BAKE_DEPS=true) carries a ready checkout and the
+# PM stores, so the init container copies them; a slim image (the default build)
+# carries neither and this is what clones the pinned upstream ref and installs
+# the dependencies:
+#
+#   git clone --depth 1 --branch bootstrap.ref bootstrap.repo  -> <data>/hermes/src
+#   uv sync --frozen --no-dev --extra ...                      -> <data>/hermes/.venv
+#   hermes pm install --tools-only, then the pmExtras          -> <data>/tools, <data>/installs
+#   dashboard SPA build with the PM-managed node               -> <data>/hermes/src/hermes_cli/web_dist
+#
+# It happens once per empty data volume (every later start finds the ARCH marker
+# and skips it) and needs HTTPS egress from the pod to the git host, PyPI and the
+# npm registry. Set buildDashboard: false to serve the dashboard without the SPA.
+bootstrap:
+  repo: https://github.com/NousResearch/hermes-agent.git
+  ref: v1.0.6
+  # uv extras baked into the venv: firecrawl (web search/extract), messaging
+  # (aiohttp + telegram — without it no adapter starts), uvloop (event loop).
+  uvExtras:
+    - firecrawl
+    - messaging
+    - uvloop
+  # `hermes pm install --extra <name>`; `web` is the isolated venv the dashboard
+  # needs. The tool closure (tools-only) is always installed first.
+  pmExtras:
+    - web
+  buildDashboard: true
 
 # Entrypoint arguments. The gateway is the only long-running mode; override for
 # a one-shot container (e.g. ["agent", "--prompt", "hi"]).

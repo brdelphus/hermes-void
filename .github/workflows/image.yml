@@ -12,6 +12,14 @@ on:
       tag:
         description: 'image tag to publish (default: the git ref name)'
         required: false
+      bake:
+        description: 'bake the checkout + PM stores into the image (default: false = slim runtime)'
+        required: false
+        default: 'false'
+      toolbox:
+        description: 'operator toolbox: slim (kubectl+helm) or full (cloud/IaC CLIs)'
+        required: false
+        default: 'slim'
 
 permissions:
   contents: read
@@ -28,13 +36,26 @@ jobs:
         env:
           HERMES_REF_INPUT: ${{ inputs.hermes_ref }}
           TAG_INPUT: ${{ inputs.tag }}
+          BAKE_INPUT: ${{ inputs.bake }}
+          TOOLBOX_INPUT: ${{ inputs.toolbox }}
         run: |
           set -eu
           owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           echo "image=ghcr.io/${owner}/hermes-void" >> "$GITHUB_OUTPUT"
+          bake="${BAKE_INPUT:-false}"
+          toolbox="${TOOLBOX_INPUT:-slim}"
+          case "$bake" in true|false) ;; *) echo "bake must be true or false" >&2; exit 1 ;; esac
+          case "$toolbox" in slim|full) ;; *) echo "toolbox must be slim or full" >&2; exit 1 ;; esac
+          echo "bake=${bake}" >> "$GITHUB_OUTPUT"
+          echo "toolbox=${toolbox}" >> "$GITHUB_OUTPUT"
           tag="${TAG_INPUT}"
           [ -n "$tag" ] || tag="${GITHUB_REF_NAME}"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          # Non-default profiles get their own tag: the slim runtime is the plain
+          # tag, a baked image is <tag>-baked, a full toolbox is <tag>-tools.
+          suffix=""
+          [ "$bake" = "true" ] && suffix="${suffix}-baked"
+          [ "$toolbox" = "full" ] && suffix="${suffix}-tools"
+          echo "tag=${tag}${suffix}" >> "$GITHUB_OUTPUT"
           ref="${HERMES_REF_INPUT}"
           [ -n "$ref" ] || ref="${tag%%-void*}"
           echo "hermes_ref=${ref}" >> "$GITHUB_OUTPUT"
@@ -70,6 +91,8 @@ jobs:
         env:
           IMAGE: ${{ steps.meta.outputs.image }}
           HERMES_REF: ${{ steps.meta.outputs.hermes_ref }}
+          BAKE_DEPS: ${{ steps.meta.outputs.bake }}
+          TOOLBOX: ${{ steps.meta.outputs.toolbox }}
         run: |
           set -eu
           : > digests.txt
@@ -79,6 +102,8 @@ jobs:
               --platform "linux/${arch}" \
               --build-arg "TARGETARCH=${arch}" \
               --build-arg "HERMES_REF=${HERMES_REF}" \
+              --build-arg "BAKE_DEPS=${BAKE_DEPS}" \
+              --build-arg "TOOLBOX=${TOOLBOX}" \
               --output "type=image,name=${IMAGE},push-by-digest=true,name-canonical=true,push=true" \
               --metadata-file "meta-${arch}.json" \
               build-ctx
