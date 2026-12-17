@@ -315,6 +315,16 @@ and a mismatch makes every write fail.
     # helm 4 needs --server-side=false when the release object is large:
     helm upgrade hermes ./chart -n hermes-agent -f values.local.yaml --server-side=false --wait
 
+Charts 0.6.5 and newer select the agent workload with
+`app.kubernetes.io/component: agent` (before that, name + instance matched
+every pod of the release, so `kubectl port-forward svc/...` and
+`kubectl logs deploy/...` could land on a firecrawl pod). A Deployment's
+`spec.selector` is immutable, so coming from 0.6.4 or earlier delete the
+Deployment once and let the upgrade recreate it — the data lives on the PVCs:
+
+    kubectl -n hermes-agent delete deploy hermes-hermes-void
+    helm upgrade hermes ./chart -n hermes-agent -f values.local.yaml --wait
+
 A first install takes a few minutes: `prepare` installs Hermes on the volume,
 the Hy-Memory sidecar builds its venv, Ollama pulls the embedding model and the
 Firecrawl pods start in parallel. The gateway pod counts as ready when `prepare`

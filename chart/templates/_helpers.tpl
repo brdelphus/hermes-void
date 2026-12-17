@@ -33,6 +33,17 @@ app.kubernetes.io/name: {{ include "hermes-void.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{/*
+Selector for the agent workload only. The bundled backends (firecrawl,
+ollama, ...) share name+instance, so a Service selecting just those two
+matches every pod of the release and `kubectl port-forward svc/...` picks a
+random one. Component keeps the selector unambiguous.
+*/}}
+{{- define "hermes-void.agentSelectorLabels" -}}
+{{ include "hermes-void.selectorLabels" . }}
+app.kubernetes.io/component: agent
+{{- end -}}
+
 {{- define "hermes-void.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (include "hermes-void.fullname" .) .Values.serviceAccount.name -}}

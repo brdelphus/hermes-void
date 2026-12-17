@@ -10,11 +10,11 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "hermes-void.selectorLabels" . | nindent 6 }}
+      {{- include "hermes-void.agentSelectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "hermes-void.selectorLabels" . | nindent 8 }}
+        {{- include "hermes-void.agentSelectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

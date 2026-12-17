@@ -21,5 +21,5 @@ spec:
       protocol: TCP
     {{- end }}
   selector:
-    {{- include "hermes-void.selectorLabels" . | nindent 4 }}
+    {{- include "hermes-void.agentSelectorLabels" . | nindent 4 }}
 {{- end }}
