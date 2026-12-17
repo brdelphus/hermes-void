@@ -11,16 +11,21 @@ The runtime is a real Void system with `xbps` available.
 
 What the chart gives you:
 
-- Hermes installed as a **git checkout on a PVC** (`/opt/data/hermes`), seeded
-  from the image — so `hermes update` works inside the pod and upgrades are a
-  `image.tag` bump.
-- An **operator toolbox baked into the image**: kubectl, helm, terraform,
-  packer, kustomize, doctl, k9s, awscli v2, azure-cli, oci-cli, jq, yq,
-  ripgrep, fd, bat, delta, httpie, sops, age, gnupg, restic, skopeo, sqlite,
-  git, ssh, tmux, strace, tcpdump, Python 3.12/3.14, ...
-- **Three retained PVCs**: data (sessions, state, memories, git checkout),
-  config (writable `config.yaml` + `SOUL.md` per profile) and skills (one
-  subdirectory per profile).
+- Hermes installed as a **git checkout on a PVC** (`/opt/data/hermes`), cloned
+  by the init container or seeded from a baked image — so `hermes update` works
+  inside the pod and upgrades are an `image.tag` bump.
+- **Working web extraction and recall out of the box**: a self-hosted
+  **Firecrawl** stack, **Hy-Memory** as a sidecar and the **Ollama** that embeds
+  for it. All three are optional and all three default to `enabled: true`; see
+  [Backends the chart brings up](#backends-the-chart-brings-up).
+- **Skills shipped with the image** (`skills/` in this repo) installed into
+  every profile's skills directory by the init container, so an install starts
+  with them instead of fetching anything.
+- **Headless browsers in the image**: `lightpanda` (cheap CDP server, fast
+  single-page renderer) and `obscura` (stealth, for WAF-protected pages).
+- **Three retained PVCs** for Hermes — data (sessions, state, memories, git
+  checkout), config (writable `config.yaml` + `SOUL.md` per profile) and skills
+  (one subdirectory per profile) — plus one per bundled backend that needs disk.
 - **ConfigMaps as seeds** for `config.yaml` / `SOUL.md`; the files themselves
   live on the config volume because Hermes rewrites its own config (schema
   migrations, `hermes config set`, the multiplex flag) — a read-only mount
@@ -31,16 +36,20 @@ What the chart gives you:
 - **Web dashboard compiled into the image** and started with the gateway in the
   same container (`dashboard.enabled`), served with `--skip-build` — no node or
   pnpm at run time.
-- **Ingress (networking.k8s.io/v1) or Gateway API HTTPRoute** for the API
-  (8642) and/or the dashboard (9119), each on its own host.
+- **Exposure on your terms**: `service.type` is `ClusterIP` by default;
+  `LoadBalancer`/`NodePort` are opt-in, and **Ingress (networking.k8s.io/v1) or
+  Gateway API HTTPRoute** can route the API (8642) and the dashboard (9119)
+  separately.
 - **No secrets in the chart**: credentials come from Secrets you create.
 
 ## Layout
 
-    image/Dockerfile            Void ROOTFS + operator toolbox + git checkout of Hermes
-                                + compiled web dashboard
+    image/Dockerfile            Void ROOTFS + runtime (+ headless browsers, + the
+                                skills seed); with BAKE_DEPS the Hermes checkout,
+                                its dependency stores and the web dashboard too
     image/entrypoint.sh         seed safety net + exec tini -g hermes-run <args>
     image/hermes-run.sh         supervises the dashboard next to the main process
+    skills/                     skills built into the image and installed per profile
     chart/                      the hermes-void Helm chart
     values.example.yaml         documented, generic values (copy to values.local.yaml)
     scripts/build-local.sh      build + push the image for amd64 and arm64 (manifest list)
@@ -54,16 +63,19 @@ What the chart gives you:
     ConfigMap  <fullname>-config-seed[-<profile>]   seed for config.yaml / SOUL.md,
               mounted READ-ONLY at /seed/<profile> in the initContainer only
     Secret     <existing secret>                    default profile env (envFrom)
-              <fullname>-env-<profile>              <profile>/.env (chart-managed,
-                                                    only when profiles.<name>.env is set)
+              <fullname>-env                        when values.secrets is set
+              <fullname>-env-<profile>              <profile>/.env (only when
+                                                    profiles.<name>.env is set)
     PVC        <fullname>-data   (retain)           /opt/data: git checkout, state.db,
                                                     sessions, memories, logs, auth
     PVC        <fullname>-config (retain)           /opt/data/config.yaml (subPath
                                                     <profile>/config.yaml), SOUL.md
-    PVC        <fullname>-skills (retain)           /opt/data/skills (default)
-                                                    /opt/data/profiles/<name>/skills
-    initContainer prepare                           layout, config/skills seed + migration,
-                                                    git checkout seed/reconcile
+    PVC        <fullname>-skills (retain)           /skills/<profile> in the
+                                                    initContainer, mounted at
+                                                    <profile home>/skills in the pod
+    initContainer prepare                           layout, config/skills seed +
+                                                    migration, git checkout seed,
+                                                    plugin + memory provider, skills
 
 - **Config is writable and lives on its own PVC** (`configPersistence`). The
   ConfigMap is only a seed: the init container copies it when the profile has no
@@ -94,10 +106,16 @@ What the chart gives you:
     not overwrite that (and with a slim image, bump `bootstrap.ref` instead).
 - **Skills have their own PVC**, one subdirectory per profile. On the first
   start after the split, an empty `/skills/<profile>` inherits the skills from
-  the old location on the data volume.
+  the old location on the data volume. The skills the image ships
+  (`/opt/hermes/skills-seed`, the repo's `skills/` tree) are copied over it on
+  **every** start (`bootstrap.installSkills`): the image owns those names, so
+  they follow an image upgrade, and everything else in the directory is left
+  alone.
 - **All PVCs are retained**: `helm.sh/resource-policy: keep` plus a StorageClass
   whose PVs are `Retain` (the default `Delete` policy drops the PV, and the data
-  with it, when the PVC is deleted).
+  with it, when the PVC is deleted). The bundled backends' volumes
+  (`<fullname>-ollama-data`, the Firecrawl Postgres) use `persistence.keep` and
+  `firecrawl.postgres.storageClass` / `ollama.storageClass` the same way.
 - **Publishing the live config back to a ConfigMap** (`configPublish.enabled`).
   A ConfigMap mount is always read-only and Hermes rewrites its own
   `config.yaml`, so the chart can only seed it. With publishing on, a
@@ -140,15 +158,15 @@ On GitHub (`.github/workflows/image.yml`): pushing a `v*` tag builds
 `linux/amd64,linux/arm64` with buildx and pushes to `ghcr.io/<owner>/<repo>`
 using the workflow's own `GITHUB_TOKEN`. No registry credentials to store.
 
-The workflow can also be dispatched by hand with two build profiles:
+The workflow can also be dispatched by hand, picking a build profile:
 
     gh workflow run image.yml -f tag=v1.0.6-void9                  # slim runtime
     gh workflow run image.yml -f tag=v1.0.6-void9 -f bake=true     # -> <tag>-baked
     gh workflow run image.yml -f tag=v1.0.6-void9 -f toolbox=full  # -> <tag>-tools
 
 - `BAKE_DEPS=false` (default, the plain tag) — Void + python3 + uv + git +
-  kubectl/helm. The chart installs Hermes and its dependency stores on the
-  volume. Small image, pods need egress.
+  kubectl/helm + the headless browsers + the skills seed. The chart installs
+  Hermes and its dependency stores on the volume. Small image, pods need egress.
 - `BAKE_DEPS=true` (`-baked`) — checkout, PM stores and dashboard build are
   inside the image (~2 GB). No egress needed; every node pulls and stores it.
 - `TOOLBOX=full` (`-tools`) — adds the cloud/IaC utility layers on top.
@@ -197,9 +215,9 @@ With `TOOLBOX=full` only: `terraform`, `packer`, `kustomize`, `doctl`, `k9s`,
 `azure-cli` / `oci-cli` in their own venvs on a uv-managed Python 3.12 (the
 system Python is 3.14 and azure-cli does not support it).
 
-Headless browsers, also version-pinned and sha256-verified per architecture —
-neither is packaged by Void, and both are runtime tools the chart does not
-install, so a slim image without them ships no browser at all:
+Headless browsers, version-pinned and sha256-verified per architecture — neither
+is packaged by Void, and both are runtime tools the chart does not install, so a
+slim image without them ships no browser at all:
 
 - `lightpanda` — Zig browser: a cheap CDP server (`lightpanda serve`) and a fast
   single-page renderer (`lightpanda fetch --dump html|markdown|png`). Note that
@@ -210,20 +228,64 @@ install, so a slim image without them ships no browser at all:
 
 Skills: the repo's `skills/` tree (`docker-ops`, `hermes-skill-audit`,
 `k3s-ops`, `void-linux-ops`) is copied into the image at
-`/opt/hermes/skills-seed`, and the chart's `prepare` init container installs it
-into every profile's skills directory on each start (`bootstrap.installSkills`,
-on by default). The image owns those skills, so they follow an image upgrade;
-anything else in the skills directory is left alone.
+`/opt/hermes/skills-seed` and installed into every profile by the init
+container (see [How the install is laid out](#how-the-install-is-laid-out)). It
+is present in every build profile — the slim image included.
 
-The X11 client libraries are in the image on purpose: some agent tools (a
-headless browser driver) refuse to start without `libX11.so.6`.
+## Backends the chart brings up
+
+Three optional blocks, **all enabled by default** — a plain install comes up
+with working web extraction and recall. Turn any of them off (`enabled: false`)
+and the chart renders nothing for it; point the agent at a stack that already
+exists in the namespace instead.
+
+`firecrawl:` deploys the self-hosted Firecrawl stack: `api`
+(`node dist/src/harness.js --start-docker`, port 3002), `playwright-service`,
+`redis`, `rabbitmq` and a `nuq-postgres` StatefulSet with its own PVC. Every
+object is release-prefixed and the endpoints are passed explicitly as env
+(`REDIS_URL`, `NUQ_RABBITMQ_URL`, `PLAYWRIGHT_MICROSERVICE_URL`,
+`POSTGRES_*`) — the upstream image defaults to Docker Compose DNS names
+(`redis:6379`, `rabbitmq:5672`, …) which would collide between releases. The
+Postgres password is generated on first install and read back from the release
+Secret (`<fullname>-firecrawl-secrets`) afterwards, so an upgrade never rotates
+it out from under the database. The agent gets `FIRECRAWL_API_URL` and needs no
+key. Tune it with `firecrawl.postgres.{size,storageClass}` and the per-component
+`resources`.
+
+`hyMemory:` runs the Hy-Memory recall service as a **sidecar** of the gateway
+pod, bound to 127.0.0.1 — the API has no authentication, so it must not sit on
+the cluster network. The `prepare` init container puts the `hy_memory` plugin in
+each profile's `plugins/` directory (three files fetched from the fork at a
+pinned commit, `hyMemory.plugin.{repo,ref,path}`) and sets
+`memory.provider: hy_memory` in the profile config, so the provider is wired
+before the gateway starts. The venv is provisioned once on the data volume
+(`/opt/data/.venvs/hy-memory`), which keeps the image small. Its LLM key is
+read from the pod environment variable named by `hyMemory.llm.apiKeyEnv`
+(`DEEPSEEK_API_KEY` by default) — the same Secret the agent uses.
+
+`ollama:` is the embedder hyMemory talks to (`/v1`, OpenAI-compatible). The
+model is pulled by a second container in the same pod on first start, so nothing
+has to be pulled by hand. Set `hyMemory.embedder.baseUrl` to an Ollama that
+already exists and turn this off.
+
+    hyMemory:
+      userId: default       # identity memories are filed under
+      agentId: hermes
+      embedder:
+        model: bge-m3       # keep in sync with ollama.model
+        dims: 1024          # the collection is sized on first write
+
+The dims must match the model: the vector collection is created with that width
+and a mismatch makes every write fail.
 
 ## Install
 
     kubectl create namespace hermes-agent
 
     # Credentials: never in git. The API server platform only enables itself
-    # when API_SERVER_KEY (>=16 chars) is in the pod environment.
+    # when API_SERVER_KEY (>=16 chars) is in the pod environment; the Hy-Memory
+    # sidecar reads DEEPSEEK_API_KEY (hyMemory.llm.apiKeyEnv) from the same
+    # Secret.
     kubectl -n hermes-agent create secret generic hermes-void-env \
         --from-literal=API_SERVER_KEY="$(head -c32 /dev/urandom | xxd -p -c64)" \
         --from-literal=DEEPSEEK_API_KEY=...
@@ -238,6 +300,11 @@ headless browser driver) refuse to start without `libX11.so.6`.
     helm upgrade hermes ./chart -n hermes-agent -f values.local.yaml --wait
     # helm 4 needs --server-side=false when the release object is large:
     helm upgrade hermes ./chart -n hermes-agent -f values.local.yaml --server-side=false --wait
+
+A first install takes a few minutes: `prepare` installs Hermes on the volume,
+the Hy-Memory sidecar builds its venv, Ollama pulls the embedding model and the
+Firecrawl pods start in parallel. The gateway pod counts as ready when `prepare`
+and the Hy-Memory readiness probe (its own `/healthz` on loopback) both pass.
 
 Named profile credentials (one Secret per profile, `.env` key):
 
@@ -267,7 +334,14 @@ existing Secret (they become pod env, which the dashboard reads):
 web-dashboard docs). Without a provider the dashboard logs the refusal and
 exits; the gateway keeps serving.
 
-Expose it with `ingress:` or `httpRoute:` in the values:
+## How the Service is exposed
+
+The chart default is `service.type: ClusterIP`: the API (8642) and the
+dashboard (9119) are reachable only inside the cluster. `LoadBalancer` and
+`NodePort` are opt-in — on k3s `LoadBalancer` is answered by the built-in
+servicelb (klipper), which is also what a k3d port mapping targets. Use
+`ingress:` when you want HTTP routing rather than a raw load balancer, or
+`kubectl port-forward` for an occasional session.
 
     dashboard:
       enabled: true
@@ -276,7 +350,7 @@ Expose it with `ingress:` or `httpRoute:` in the values:
       enabled: true
       className: traefik
       tls:
-        - hosts: [hermes.example.com]
+        - hosts: [hermes.example.com, hermes-api.example.com]
           secretName: hermes-tls
       api:
         enabled: true
@@ -286,56 +360,12 @@ Expose it with `ingress:` or `httpRoute:` in the values:
         host: hermes.example.com
 
 `ingress.api`/`ingress.dashboard` each emit one rule pointing at the
-`api-server` (8642) or `dashboard` (9119) port of the Service. For Gateway API
-use `httpRoute.parentRefs` plus the same `api`/`dashboard` blocks with
-`hostnames` and `pathPrefix` — one HTTPRoute per surface, both attached to the
-same parentRefs.
-
-## Backends the chart brings up
-
-Three optional blocks, **all enabled by default** — a plain install comes up
-with working web extraction and recall. Turn any of them off (`enabled: false`)
-and the chart renders nothing for it; point the agent at a stack that already
-exists in the namespace instead.
-
-`firecrawl:` deploys the self-hosted Firecrawl stack: `api`
-(`node dist/src/harness.js --start-docker`, port 3002), `playwright-service`,
-`redis`, `rabbitmq` and a `nuq-postgres` StatefulSet with its own PVC. Every
-object is release-prefixed and the endpoints are passed explicitly as env
-(`REDIS_URL`, `NUQ_RABBITMQ_URL`, `PLAYWRIGHT_MICROSERVICE_URL`,
-`POSTGRES_*`) — the upstream image defaults to Docker Compose DNS names
-(`redis:6379`, `rabbitmq:5672`, …) which would collide between releases. The
-Postgres password is generated on first install and read back from the release
-Secret afterwards, so an upgrade never rotates it out from under the database.
-The agent gets `FIRECRAWL_API_URL` and needs no key.
-
-`hyMemory:` runs the Hy-Memory recall service as a **sidecar** of the gateway
-pod, bound to 127.0.0.1 — the API has no authentication, so it must not sit on
-the cluster network. The `prepare` init container puts the `hy_memory` plugin in
-each profile's `plugins/` directory (three files fetched from the fork at a
-pinned commit) and sets `memory.provider: hy_memory` in the profile config, so
-the provider is wired before the gateway starts. The venv is provisioned once
-on the data volume (`/opt/data/.venvs/hy-memory`), which keeps the image small.
-
-`ollama:` is the embedder hyMemory talks to (`/v1`, OpenAI-compatible). The
-model is pulled by a second container in the same pod on first start. Set
-`hyMemory.embedder.baseUrl` to an Ollama that already exists and turn this off.
-
-    hyMemory:
-      userId: rodrigo
-      agentId: valeria
-      embedder:
-        model: bge-m3      # keep in sync with ollama.model
-        dims: 1024         # the collection is sized on first write
-
-## How the Service is exposed
-
-The chart default is `service.type: ClusterIP`: the API (8642) and the
-dashboard (9119) are reachable only inside the cluster. `LoadBalancer` and
-`NodePort` are opt-in — on k3s `LoadBalancer` is answered by the built-in
-servicelb (klipper), which is also what a k3d port mapping targets. Use
-`ingress:` (see above) when you want HTTP routing rather than a raw load
-balancer, or `kubectl port-forward` for an occasional session.
+`api-server` (8642) or `dashboard` (9119) port of the Service; the API rule
+only renders when `apiServer.enabled`, the dashboard rule only when
+`dashboard.enabled`. Leave a `host` empty for a catch-all rule (single rule
+only). For Gateway API use `httpRoute.parentRefs` plus the same `api`/`dashboard`
+blocks with `hostnames` and `pathPrefix` — one HTTPRoute per surface, both
+attached to the same parentRefs.
 
 ## Reach it from another host
 

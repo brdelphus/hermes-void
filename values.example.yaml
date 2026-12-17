@@ -25,6 +25,10 @@ bootstrap:
   uvExtras: [firecrawl, messaging, uvloop]
   pmExtras: [web]
   buildDashboard: true
+  # Copy the skills built into the image (/opt/hermes/skills-seed) into every
+  # profile's skills directory on each start. The image owns those names, so
+  # they follow an image upgrade; the rest of the directory is untouched.
+  installSkills: true
 
 configPublish:
   enabled: true
