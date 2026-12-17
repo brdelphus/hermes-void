@@ -35,6 +35,30 @@ reverse proxy in front if you need that.
     # reach the gateway from the host
     hermes peer add hermes --url http://127.0.0.1:8642 --key "$API_SERVER_KEY"
 
+## Use it from a phone
+
+**Telegram** is the one that needs no exposure: put the bot token and your
+numeric user id in `.env` (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS`) and
+`docker compose up -d`. The gateway polls Telegram outbound, so nothing has to
+reach the container. Bot from **@BotFather** (`/newbot`), user id from
+**@userinfobot**. In groups, **@BotFather → `/setprivacy` → Disable** plus the
+chat id in `TELEGRAM_GROUP_ALLOWED_CHATS`. `telegram.require_mention: true` is
+already in `config.example.yaml`. Use a token no other gateway polls, or both
+fight over `getUpdates`.
+
+**Hermes Mobile** (iOS/Android) connects to a Hermes you run over home Wi-Fi,
+Tailscale, HTTPS or SSH, and its chats land in this install's dashboard under
+the `mobile` label — so what it needs is the dashboard listener reachable from
+the phone, with the login set. The stack already sets
+`HERMES_DASHBOARD_BASIC_AUTH_*` from `.env`; the blocker is the bind:
+`HERMES_BIND=127.0.0.1` means only this host can reach it. Either tunnel
+(`ssh -L 9119:127.0.0.1:9119 host`), or set `HERMES_BIND` to the tailnet/LAN
+address. Only do that on a network you trust: the password provider is one
+shared credential, and anyone signed in runs commands as the container's user.
+
+The web dashboard is also just a web app — open it in the phone browser instead
+of installing anything.
+
 ## What runs
 
 - **prepare** — runs once to completion. Clones `HERMES_REF` (default `v1.0.6`)

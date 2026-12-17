@@ -1,3 +1,7 @@
+> This project exists so you can run a **decent, actually working agent on
+> Kubernetes** — from one `helm install` you get the agent, the backends it
+> needs, and the way in from your phone.
+
 # hermes-void
 
 Helm chart + image recipe to run **Hermes Agent on Void Linux** (multi-arch:
@@ -41,6 +45,9 @@ What the chart gives you:
   Gateway API HTTPRoute** can route the API (8642) and the dashboard (9119)
   separately.
 - **No secrets in the chart**: credentials come from Secrets you create.
+- **From a phone**: a Telegram bot the gateway polls, the dashboard in a mobile
+  browser, or the official Hermes Mobile app attaching to this install — see
+  [Telegram](#telegram) and [Use it from a phone](#use-it-from-a-phone).
 - **Or no Kubernetes at all**: `docker/` is a Compose stack with the same image
   and the same layout — see [docker/README.md](docker/README.md).
 
@@ -385,8 +392,98 @@ Do not expose it publicly; port-forward it:
 `scripts/hermes-remote` wraps that (port-forward + `hermes chat --base-url`)
 for interactive or one-shot use against the in-cluster gateway.
 
+## Telegram
+
+The simplest way to use the agent from a phone: the gateway talks to Telegram
+itself, so nothing has to reach into the cluster.
+
+1. Create the bot: **@BotFather** → `/newbot` → pick a name and a `…bot`
+   username. It answers with a token shaped
+   `123456789:ABCdefGHIjklMNOpqrSTUvwxYZ`. Keep it private — anyone holding it
+   controls the bot (`/revoke` in BotFather if it leaks).
+2. Get your **numeric** user id (not the username): message **@userinfobot**.
+   Hermes authorizes senders by id; without an allowlist it denies everybody.
+3. Put both in the profile's Secret (the chart mounts `existingSecrets` as pod
+   environment, so the pod has to be recreated for a new value):
+
+       kubectl -n hermes-agent patch secret hermes-void-env --type merge -p \
+         "$(kubectl -n hermes-agent create secret generic x --dry-run=client -o json \
+              --from-literal=TELEGRAM_BOT_TOKEN='123456789:ABCd…' \
+              --from-literal=TELEGRAM_ALLOWED_USERS='123456789' \
+            | jq -c '{data}')"
+       kubectl -n hermes-agent rollout restart deploy/hermes-hermes-void
+
+   The `patch` is deliberate: `kubectl create secret … | kubectl apply -f -`
+   replaces the whole `data` map and would drop the other keys.
+4. Watch the log for `Connected to Telegram (polling mode)`; then send the bot a
+   message. `hermes gateway setup` inside the pod does the same interactively,
+   and the dashboard's **Messaging → Telegram → Create with QR** does it from
+   your phone: it creates the bot, reads your user id, writes
+   `TELEGRAM_BOT_TOKEN` / `TELEGRAM_ALLOWED_USERS` into the profile `.env` on the
+   volume and restarts the gateway.
+
+Groups need two more things: **@BotFather → `/setprivacy` → Disable** (a bot in
+privacy mode only sees commands and replies), and the group's chat id in
+`TELEGRAM_GROUP_ALLOWED_CHATS`. The seed config already sets
+`telegram.require_mention: true` (the bot stays quiet unless mentioned) and
+`typing_indicator: true`; `TELEGRAM_HOME_CHANNEL` is where cron results are
+delivered.
+
 Telegram needs its **own** bot token: reusing the token of a bot that another
-gateway already polls makes both fight over `getUpdates`.
+gateway already polls makes both fight over `getUpdates` (409 Conflict, and
+messages land in whichever one wins).
+
+## Use it from a phone
+
+Three surfaces, from least to most work:
+
+- **Telegram** (above) — no client to install, no exposure. This is the one to
+  start with.
+- **A browser** — the web dashboard is a normal web app. Enable it with
+  `dashboard.enabled: true` behind an ingress (`ingress.dashboard`) or a
+  port-forward, open it on the phone and sign in. Do not
+  `kubectl -n hermes-agent port-forward svc/hermes-hermes-void 9119:9119` from a
+  laptop and expect the phone to reach it: forward to `0.0.0.0` only if you
+  really want the whole network on it, and remember the dashboard is a shell as
+  the pod's user.
+- **Hermes Mobile** — the official iOS/Android app
+  ([App Store](https://apps.apple.com/us/app/hermes-agent-by-nous-research/id6807440627),
+  [Google Play](https://play.google.com/store/apps/details?id=ai.nousresearch.hermes.mobile)).
+  It works with a Nous-hosted agent, and it also connects to a Hermes **you**
+  run — over home Wi-Fi, Tailscale, HTTPS or SSH. Chats it starts show up in this
+  install's dashboard under the `mobile` label, so the app is talking to the
+  dashboard listener, which means the dashboard has to exist, be reachable from
+  the phone and have a login:
+
+  1. `dashboard.enabled: true` (the pod then binds `0.0.0.0:9119`).
+  2. Credentials in the Secret — `HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
+     `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`
+     (32+ random bytes; without it a new signing key is minted per boot and
+     every login is lost at each restart). That is the login the app and the
+     dashboard both use.
+  3. Reachability: a Tailscale/LAN address, an SSH tunnel, or `ingress.dashboard`
+     with TLS. Behind an ingress the pod binds `0.0.0.0`, so the Host header
+     guard accepts the public hostname without extra configuration; only an
+     OAuth callback needs the public URL spelled out
+     (`dashboard.extraEnv: [{name: HERMES_DASHBOARD_PUBLIC_URL, value: https://hermes.example.com}]`).
+  4. Check the gate before blaming the app:
+
+         curl -s https://hermes.example.com/api/status | jq '.auth_required, .auth_providers'
+         # true
+         # ["basic"]
+
+  5. In the app, add the machine with that URL and sign in with the same
+     credentials.
+
+  Then add it to **Hermes Desktop** the same way (Settings → Gateways → Remote
+  gateway, remote URL + sign-in) if you want the desktop app on your laptop
+  driving this cluster.
+
+**Do not put the password provider on the public internet.** Basic auth is a
+single shared credential with no MFA and no per-user accounts: use it on a
+LAN/VPN, or switch to the Nous Portal OAuth / a self-hosted OIDC provider for a
+dashboard exposed to the internet. Whoever is signed in can run commands as the
+pod's user.
 
 ## Notes on the Void base
 
