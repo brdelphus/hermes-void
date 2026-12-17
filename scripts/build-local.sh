@@ -23,7 +23,7 @@
 # *inside* the rootfs (under emulation for the foreign arch).
 set -eu
 
-TAG="${1:-v1.0.6-void8}"
+TAG="${1:-v1.0.6-void9}"
 # Upstream release cloned into the image; the tag names it after the void rev.
 HERMES_REF="${2:-${TAG%%-void*}}"
 IMAGE="${IMAGE:?set IMAGE to the image repository, e.g. ghcr.io/you/hermes-void}"
@@ -45,6 +45,10 @@ for arch in $ARCHES; do
   install -m 644 "$CACHE/void-${arch}-ROOTFS.tar.gz" "$CTX/"
 done
 install -m 644 "$PROJECT/image/Dockerfile" "$PROJECT/image/entrypoint.sh" "$PROJECT/image/hermes-run.sh" "$CTX/"
+# Skills shipped with the image: SKILL.md trees only, never bytecode.
+rm -rf "$CTX/skills"
+mkdir -p "$CTX/skills"
+tar -C "$PROJECT/skills" --exclude "__pycache__" --exclude "*.pyc" -cf - . | tar -C "$CTX/skills" -xf -
 
 for arch in $ARCHES; do
   case "$arch" in

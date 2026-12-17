@@ -79,6 +79,8 @@ jobs:
             cp "$HOME/.cache/hermes-void/void-${arch}-ROOTFS.tar.gz" build-ctx/
           done
           cp image/Dockerfile image/entrypoint.sh image/hermes-run.sh build-ctx/
+          # Skills shipped with the image (SKILL.md trees, no bytecode).
+          rsync -a --exclude '__pycache__' --exclude '*.pyc' skills/ build-ctx/skills/
 
       # One buildx invocation per architecture, with TARGETARCH passed
       # explicitly. A single `--platform linux/amd64,linux/arm64` build let the

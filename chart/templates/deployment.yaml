@@ -339,12 +339,17 @@ spec:
             - name: hy-memory
               containerPort: {{ .Values.hyMemory.port }}
               protocol: TCP
+          # The server binds 127.0.0.1, so a tcpSocket probe (which dials the
+          # pod IP) can never reach it: the probe has to run in the container.
           readinessProbe:
-            tcpSocket:
-              port: hy-memory
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - curl -fsS -m 5 http://127.0.0.1:{{ .Values.hyMemory.port }}/healthz >/dev/null
             initialDelaySeconds: 20
             periodSeconds: 15
-            timeoutSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 8
           resources:
             {{- toYaml .Values.hyMemory.resources | nindent 12 }}

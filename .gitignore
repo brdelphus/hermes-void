@@ -7,3 +7,7 @@ values.*.local.yaml
 
 build-ctx/
 *.log
+
+# Compiled python caches inside the skills shipped with the image.
+__pycache__/
+*.pyc

@@ -237,6 +237,27 @@ data:
     {{- end }}
     fi
 
+    {{- if .Values.bootstrap.installSkills }}
+    # Skills the image ships (/opt/hermes/skills-seed). Installed into every
+    # profile's skills directory on each start: the image owns these skills, so
+    # they are refreshed on every upgrade. Everything else in that directory is
+    # left alone.
+    if [ -d /opt/hermes/skills-seed ]; then
+    {{- range $name, $p := .Values.profiles }}
+      {{- if eq $name "default" }}
+      skdest="$DATA/skills"
+      {{- else }}
+      skdest="$DATA/profiles/{{ $name }}/skills"
+      {{- end }}
+      # With skillsPersistence the profile's skills live on their own volume.
+      if [ -d "/skills/{{ $name }}" ]; then skdest="/skills/{{ $name }}"; fi
+      mkdir -p "$skdest"
+      cp -a /opt/hermes/skills-seed/. "$skdest/"
+      echo "prepare: bundled skills -> $skdest ($(ls /opt/hermes/skills-seed | tr '\n' ' '))"
+    {{- end }}
+    fi
+    {{- end }}
+
 {{- if .Values.configPublish.enabled }}
   # Sidecar script: publishes the live config.yaml back into a ConfigMap with the
   # values that come from the Secret replaced by ${VAR} references.

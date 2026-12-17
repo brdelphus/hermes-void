@@ -7,7 +7,7 @@
 
 image:
   repository: ghcr.io/your-org/hermes-void
-  tag: v1.0.6-void8
+  tag: v1.0.6-void9
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -51,6 +51,10 @@ bootstrap:
   pmExtras:
     - web
   buildDashboard: true
+  # Skills built into the image (/opt/hermes/skills-seed, the repo's skills/
+  # tree). Copied into every profile's skills directory on each start, so the
+  # image owns them and they follow an image upgrade.
+  installSkills: true
 
 # Entrypoint arguments. The gateway is the only long-running mode; override for
 # a one-shot container (e.g. ["agent", "--prompt", "hi"]).

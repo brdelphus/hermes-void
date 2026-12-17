@@ -169,6 +169,15 @@ RUN set -eux; \
     rm -rf /tmp/lightpanda /tmp/obscura.tgz /tmp/obscura-src; \
     ls -l /usr/local/bin/lightpanda /usr/local/bin/obscura /usr/local/bin/obscura-worker
 
+# Skills shipped with the image. Every architecture carries them: the chart's
+# prepare init container copies this directory into each profile's skills
+# volume, so an install starts with these skills and never has to fetch them.
+COPY skills/ /opt/hermes/skills-seed/
+RUN set -eux; \
+    test -d /opt/hermes/skills-seed; \
+    find /opt/hermes/skills-seed -name SKILL.md | sort; \
+    test -n "$(find /opt/hermes/skills-seed -name SKILL.md)"
+
 # Hermes itself, when BAKE_DEPS=true (baked profile). With the default
 # BAKE_DEPS=false the chart's init container does exactly this on the volume:
 # `git clone` the pinned ref, `uv sync`, `hermes pm install`, and builds the
