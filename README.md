@@ -28,12 +28,19 @@ What the chart gives you:
 - **Multi-profile**: a `profiles` map; `default` plus any number of named
   profiles multiplexed by one gateway process, each with its own `.env`
   credentials and its own skills directory.
+- **Web dashboard compiled into the image** and started with the gateway in the
+  same container (`dashboard.enabled`), served with `--skip-build` — no node or
+  pnpm at run time.
+- **Ingress (networking.k8s.io/v1) or Gateway API HTTPRoute** for the API
+  (8642) and/or the dashboard (9119), each on its own host.
 - **No secrets in the chart**: credentials come from Secrets you create.
 
 ## Layout
 
     image/Dockerfile            Void ROOTFS + operator toolbox + git checkout of Hermes
-    image/entrypoint.sh         exec tini -g hermes <args>, HERMES_HOME=/opt/data
+                                + compiled web dashboard
+    image/entrypoint.sh         seed safety net + exec tini -g hermes-run <args>
+    image/hermes-run.sh         supervises the dashboard next to the main process
     chart/                      the hermes-void Helm chart
     values.example.yaml         documented, generic values (copy to values.local.yaml)
     scripts/build-local.sh      build + push the image for amd64 and arm64 (manifest list)
@@ -165,6 +172,53 @@ Named profile credentials (one Secret per profile, `.env` key):
 
     kubectl -n hermes-agent create secret generic hermes-coder-env \
       --from-file=.env=/path/to/coder.env
+
+## Web dashboard
+
+The dashboard SPA is built into the image (node 26 + pnpm 12 are build-only and
+deleted in the same layer) and lives at `hermes_cli/web_dist` in the checkout,
+with `HERMES_WEB_DIST` pointing at it. `hermes-run.sh` starts
+`hermes dashboard --host $HERMES_DASHBOARD_HOST --port $HERMES_DASHBOARD_PORT
+--no-open --skip-build` next to the main Hermes process when `HERMES_DASHBOARD`
+is truthy; the chart sets those variables when `dashboard.enabled: true`.
+
+Auth is Hermes' fail-closed gate: a non-loopback bind (0.0.0.0 in a pod)
+refuses to start without an auth provider. Put the credentials in the profile's
+existing Secret (they become pod env, which the dashboard reads):
+
+    kubectl -n hermes-agent create secret generic hermes-void-env \
+        --from-literal=HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin \
+        --from-literal=HERMES_DASHBOARD_BASIC_AUTH_PASSWORD='...' \
+        --from-literal=HERMES_DASHBOARD_BASIC_AUTH_SECRET="$(openssl rand -base64 32)" \
+        --from-literal=API_SERVER_KEY="$(head -c32 /dev/urandom | xxd -p -c64)"
+
+(or the OAuth variables for an internet-facing deploy — see the upstream
+web-dashboard docs). Without a provider the dashboard logs the refusal and
+exits; the gateway keeps serving.
+
+Expose it with `ingress:` or `httpRoute:` in the values:
+
+    dashboard:
+      enabled: true
+      port: 9119
+    ingress:
+      enabled: true
+      className: traefik
+      tls:
+        - hosts: [hermes.example.com]
+          secretName: hermes-tls
+      api:
+        enabled: true
+        host: hermes-api.example.com
+      dashboard:
+        enabled: true
+        host: hermes.example.com
+
+`ingress.api`/`ingress.dashboard` each emit one rule pointing at the
+`api-server` (8642) or `dashboard` (9119) port of the Service. For Gateway API
+use `httpRoute.parentRefs` plus the same `api`/`dashboard` blocks with
+`hostnames` and `pathPrefix` — one HTTPRoute per surface, both attached to the
+same parentRefs.
 
 ## Reach it from another host
 

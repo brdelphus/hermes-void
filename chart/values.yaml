@@ -7,7 +7,7 @@
 
 image:
   repository: ghcr.io/your-org/hermes-void
-  tag: v1.0.6-void2
+  tag: v1.0.6-void3
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
@@ -137,9 +137,58 @@ apiServer:
   port: 8642
   corsOrigins: ""
 
+# Web dashboard (`hermes dashboard`), started alongside the main process in the
+# same container. The SPA is compiled into the image (HERMES_WEB_DIST) and
+# served with --skip-build: the pod never builds it.
+#
+# A non-loopback bind engages Hermes' auth gate and the dashboard refuses to
+# start without an auth provider: put HERMES_DASHBOARD_BASIC_AUTH_USERNAME,
+# HERMES_DASHBOARD_BASIC_AUTH_PASSWORD and HERMES_DASHBOARD_BASIC_AUTH_SECRET
+# in the profile's existingSecret (or the OAuth variables), otherwise the
+# dashboard exits and only the gateway keeps running.
+dashboard:
+  enabled: false
+  port: 9119
+  host: 0.0.0.0
+  # Extra env for the dashboard process only (rarely needed: credentials go in
+  # the existing Secret).
+  extraEnv: []
+
 service:
   type: ClusterIP
   port: 8642
+
+# Ingress (networking.k8s.io/v1). One host per surface; leave a host empty to
+# use the rule without a host (catch-all — only sane for a single rule).
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # - hosts: [hermes.example.com]
+  #   secretName: hermes-tls
+  tls: []
+  api:
+    enabled: true
+    host: ""
+    path: /
+  dashboard:
+    enabled: true
+    host: ""
+    path: /
+
+# Gateway API (gateway.networking.k8s.io/v1). One HTTPRoute per surface, both
+# attached to parentRefs (a Gateway listener must accept the hostname).
+httpRoute:
+  enabled: false
+  parentRefs: []
+  api:
+    enabled: true
+    hostnames: []
+    pathPrefix: /
+  dashboard:
+    enabled: true
+    hostnames: []
+    pathPrefix: /
 
 podAnnotations: {}
 podLabels: {}

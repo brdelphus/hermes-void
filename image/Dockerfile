@@ -126,8 +126,46 @@ RUN set -eux; \
     mv /opt/data/hermes /opt/hermes/seed; \
     mkdir -p /opt/data
 
+# Web dashboard (SPA) compiled into the image so `hermes dashboard` serves it
+# as-is: at run time nothing may need node or pnpm. Without this layer the
+# dashboard rebuilds from source on first start, and Hermes only treats a
+# build as current when it was made by its own PM-managed node — a distro node
+# does not count, so the build would always be attempted.
+#
+# Node 26.12.1 and pnpm 12.15.0 are the exact pins from the checkout's
+# pm/lock.json (the dashboard refuses node < 26; Void ships 24). Both, the
+# node_modules tree and the icons are deleted in the same layer: they exist
+# only during the build. Build order matters — icons come from the venv's
+# Pillow + resvg-py, the bundle from vite/rolldown.
+ARG NODE_VERSION=26.12.1
+ARG PNPM_VERSION=12.15.0
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      arm64) node_sha=42aa04922591ee5d4dbc7740d452621acf28508239daa512f5ee8c47ee224fdb; node_arch=linux-arm64;; \
+      amd64) node_sha=6170b2d474e1c626f43cff3adc118df9fe3b573258a4fc3d850c8dbc6b079bbd; node_arch=linux-x64;; \
+      *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 3 -o node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-${node_arch}.tar.xz"; \
+    echo "${node_sha}  node.tar.xz" | sha256sum -c -; \
+    mkdir -p /opt/node; \
+    tar -xJf node.tar.xz -C /opt/node --strip-components=1; \
+    rm -f node.tar.xz; \
+    export PATH=/opt/node/bin:${PATH}; \
+    npm install -g --prefix /opt/node "pnpm@${PNPM_VERSION}"; \
+    cd /opt/hermes/seed/src; \
+    /opt/hermes/seed/.venv/bin/python -I scripts/generate_icons.py --source . --out /tmp/hermes-icons >/tmp/icons.log 2>&1 || { tail -20 /tmp/icons.log; exit 1; }; \
+    node scripts/build/node-deps.mjs --source . --workspace web; \
+    node scripts/build/web.mjs --source . --icons /tmp/hermes-icons --out hermes_cli/web_dist; \
+    test -s hermes_cli/web_dist/index.html; \
+    rm -rf /tmp/hermes-icons /tmp/icons.log /opt/node \
+        /opt/hermes/seed/src/node_modules /opt/hermes/seed/src/web/node_modules \
+        /opt/hermes/seed/src/ui-tui/node_modules /opt/hermes/seed/src/apps/*/node_modules \
+        /root/.local/share/pnpm /root/.cache /root/.npm;
+
 COPY entrypoint.sh /usr/local/bin/hermes-entrypoint
-RUN chmod 0755 /usr/local/bin/hermes-entrypoint && mkdir -p /opt/data
+COPY hermes-run.sh /usr/local/bin/hermes-run
+RUN chmod 0755 /usr/local/bin/hermes-entrypoint /usr/local/bin/hermes-run && mkdir -p /opt/data
 
 # PID 1 needs a reaper. Hermes warns about it ("this process is PID 1 with no
 # init above it ... orphaned child processes will not be reaped and accumulate as
@@ -173,7 +211,8 @@ RUN set -eux; \
 
 ENV HERMES_HOME=/opt/data \
     HERMES_WRITE_SAFE_ROOT=/opt/data \
-    HERMES_PYTHON=/opt/data/hermes/.venv/bin/python
+    HERMES_PYTHON=/opt/data/hermes/.venv/bin/python \
+    HERMES_WEB_DIST=/opt/data/hermes/src/hermes_cli/web_dist
 
 WORKDIR /opt/hermes
 VOLUME ["/opt/data"]

@@ -52,7 +52,7 @@ jobs:
             ARCH="$arch" ./scripts/prepare-rootfs.sh
             cp "$HOME/.cache/hermes-void/void-${arch}-ROOTFS.tar.gz" build-ctx/
           done
-          cp image/Dockerfile image/entrypoint.sh build-ctx/
+          cp image/Dockerfile image/entrypoint.sh image/hermes-run.sh build-ctx/
 
       - name: Build and push (linux/amd64, linux/arm64)
         uses: docker/build-push-action@v6

@@ -1,4 +1,4 @@
-{{- if .Values.apiServer.enabled }}
+{{- if or .Values.apiServer.enabled .Values.dashboard.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -8,10 +8,18 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   ports:
+    {{- if .Values.apiServer.enabled }}
     - name: api-server
       port: {{ .Values.service.port }}
       targetPort: api-server
       protocol: TCP
+    {{- end }}
+    {{- if .Values.dashboard.enabled }}
+    - name: dashboard
+      port: {{ .Values.dashboard.port }}
+      targetPort: dashboard
+      protocol: TCP
+    {{- end }}
   selector:
     {{- include "hermes-void.selectorLabels" . | nindent 4 }}
 {{- end }}

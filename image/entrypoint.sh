@@ -28,4 +28,6 @@ if [ "$#" -eq 0 ]; then
     set -- gateway run
 fi
 
-exec tini -g -- "$INSTALL/.venv/bin/hermes" "$@"
+# hermes-run supervises the dashboard next to the main Hermes process when
+# HERMES_DASHBOARD is truthy (see ./hermes-run.sh).
+exec tini -g -- /usr/local/bin/hermes-run "$@"

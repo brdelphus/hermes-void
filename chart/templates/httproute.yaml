@@ -1,0 +1,53 @@
+{{- if .Values.httpRoute.enabled }}
+{{- $fullname := include "hermes-void.fullname" . }}
+{{- $parents := .Values.httpRoute.parentRefs }}
+{{- $api := .Values.httpRoute.api }}
+{{- $dash := .Values.httpRoute.dashboard }}
+{{- if and $api.enabled .Values.apiServer.enabled }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-api
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $parents | nindent 4 }}
+  {{- with $api.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $api.pathPrefix }}
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.service.port }}
+{{- end }}
+{{- if and $dash.enabled .Values.dashboard.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullname }}-dashboard
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml $parents | nindent 4 }}
+  {{- with $dash.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $dash.pathPrefix }}
+      backendRefs:
+        - name: {{ $fullname }}
+          port: {{ .Values.dashboard.port }}
+{{- end }}
+{{- end }}

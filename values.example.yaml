@@ -3,7 +3,7 @@
 # Secret and reference it from existingSecrets / profiles.<name>.existingSecret.
 image:
   repository: ghcr.io/your-org/hermes-void
-  tag: v1.0.6-void2
+  tag: v1.0.6-void3
   pullPolicy: IfNotPresent
 
 # imagePullSecrets:
@@ -65,6 +65,54 @@ skillsPersistence:
 apiServer:
   enabled: true
   port: 8642
+
+# Web dashboard, started with the gateway in the same container. The SPA is
+# compiled into the image and served with --skip-build. A non-loopback bind
+# engages Hermes' auth gate: the dashboard refuses to start unless the profile
+# Secret carries HERMES_DASHBOARD_BASIC_AUTH_USERNAME,
+# HERMES_DASHBOARD_BASIC_AUTH_PASSWORD and HERMES_DASHBOARD_BASIC_AUTH_SECRET
+# (or the OAuth variables).
+dashboard:
+  enabled: false
+  port: 9119
+  host: 0.0.0.0
+  extraEnv: []
+
+# Ingress for the API and/or the dashboard. Point DNS at the ingress and put an
+# auth provider in front of the dashboard: Hermes' own gate still applies, but
+# this is an admin surface exposed to the browser.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  #  nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+  tls: []
+  #  - hosts: [hermes.example.com]
+  #    secretName: hermes-tls
+  api:
+    enabled: true
+    host: hermes-api.example.com
+    path: /
+  dashboard:
+    enabled: true
+    host: hermes.example.com
+    path: /
+
+# Gateway API alternative to the Ingress above (mutually exclusive in practice;
+# both may be rendered). One HTTPRoute per surface.
+httpRoute:
+  enabled: false
+  parentRefs:
+    - name: main-gateway
+      sectionName: https
+  api:
+    enabled: true
+    hostnames: [hermes-api.example.com]
+    pathPrefix: /
+  dashboard:
+    enabled: true
+    hostnames: [hermes.example.com]
+    pathPrefix: /
 
 resources:
   requests:

@@ -44,7 +44,7 @@ for arch in $ARCHES; do
   # silently skips the overwrite and leaves the builder on the previous file.
   install -m 644 "$CACHE/void-${arch}-ROOTFS.tar.gz" "$CTX/"
 done
-install -m 644 "$PROJECT/image/Dockerfile" "$PROJECT/image/entrypoint.sh" "$CTX/"
+install -m 644 "$PROJECT/image/Dockerfile" "$PROJECT/image/entrypoint.sh" "$PROJECT/image/hermes-run.sh" "$CTX/"
 
 for arch in $ARCHES; do
   case "$arch" in
