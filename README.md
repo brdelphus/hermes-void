@@ -1,6 +1,5 @@
-> Built so that a **complete, working Hermes agent runs on Kubernetes**: one
-> `helm install` brings up the agent, the backends it depends on, and a way to
-> reach it from your phone.
+> A Hermes agent that **actually works, on Kubernetes**: one `helm install`
+> gives you the agent, its backends, and a way in from your phone.
 
 # hermes-void
 
