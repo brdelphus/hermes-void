@@ -3,7 +3,7 @@
 # Secret and reference it from existingSecrets / profiles.<name>.existingSecret.
 image:
   repository: ghcr.io/your-org/hermes-void
-  tag: v1.0.6-void3
+  tag: v1.0.6-void4
   pullPolicy: IfNotPresent
 
 # imagePullSecrets:
