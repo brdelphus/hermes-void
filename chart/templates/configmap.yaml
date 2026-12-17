@@ -87,11 +87,24 @@ data:
     # persists across restarts. The image carries the seed at /opt/hermes/seed.
     SEED=/opt/hermes/seed
     CHECKOUT="$DATA/hermes"
+    # A checkout seeded by an image for another platform cannot run here: the
+    # compiled extensions in the venv (psutil, pydantic-core, ...) are ELF files
+    # for the other machine, and the git commit says nothing about that — same
+    # v1.0.6, different architecture. The image records `uname -m` next to the
+    # seed, so a mismatch forces the re-seed instead of a crash loop.
+    seed_arch=$(cat "$SEED/ARCH" 2>/dev/null || echo "")
+    host_arch=$(uname -m)
+    vol_arch=$(cat "$CHECKOUT/ARCH" 2>/dev/null || echo "")
+    if [ -d "$CHECKOUT/src/.git" ] && { [ -n "$seed_arch" ] && [ "$seed_arch" != "$host_arch" ] || { [ -n "$vol_arch" ] && [ "$vol_arch" != "$host_arch" ]; }; }; then
+      echo "prepare: re-seeding hermes checkout for $host_arch (seed=$seed_arch volume=$vol_arch)"
+      rm -rf "$CHECKOUT/src" "$CHECKOUT/.venv" "$CHECKOUT/ARCH"
+    fi
     if [ ! -d "$CHECKOUT/src/.git" ]; then
       echo "prepare: seeding hermes git checkout from the image"
       mkdir -p "$CHECKOUT"
       cp -a "$SEED/src" "$CHECKOUT/src"
       cp -a "$SEED/.venv" "$CHECKOUT/.venv"
+      if [ -n "$seed_arch" ]; then echo "$seed_arch" > "$CHECKOUT/ARCH"; fi
     elif [ "{{ .Values.hermes.syncFromImage }}" = "true" ]; then
       seed_head=$(git -C "$SEED/src" rev-parse HEAD 2>/dev/null || echo none)
       vol_head=$(git -C "$CHECKOUT/src" rev-parse HEAD 2>/dev/null || echo none)
@@ -102,6 +115,7 @@ data:
         cp -a "$SEED/.venv" "$CHECKOUT/.venv"
       fi
     fi
+    if [ -n "$seed_arch" ]; then echo "$seed_arch" > "$CHECKOUT/ARCH"; fi
 
     # Skills volume: one subdirectory per profile, mounted later with subPath.
     # A profile whose subdirectory is still empty inherits whatever skills sat

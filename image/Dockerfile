@@ -135,6 +135,7 @@ RUN set -eux; \
     rm -rf /opt/uv-cache; \
     mkdir -p /opt/hermes; \
     mv /opt/data/hermes /opt/hermes/seed; \
+    uname -m > /opt/hermes/seed/ARCH; \
     mkdir -p /opt/data
 
 # Web dashboard (SPA) compiled into the image so `hermes dashboard` serves it
