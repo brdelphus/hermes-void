@@ -1,0 +1,9 @@
+*.tgz
+build/
+
+# Deployment-specific values (cluster names, internal registries): never commit.
+values.local.yaml
+values.*.local.yaml
+
+build-ctx/
+*.log

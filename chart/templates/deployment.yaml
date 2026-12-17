@@ -1,0 +1,219 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hermes-void.fullname" . }}
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "hermes-void.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hermes-void.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/pod: {{ include "hermes-void.podChecksum" . }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "hermes-void.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: prepare
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/sh", "/bootstrap/bootstrap.sh"]
+          env:
+            - name: HERMES_HOME
+              value: /opt/data
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+            {{- if .Values.configPersistence.enabled }}
+            - name: config
+              mountPath: /config-seed
+            {{- end }}
+            {{- if .Values.skillsPersistence.enabled }}
+            - name: skills
+              mountPath: /skills
+            {{- end }}
+            {{- range $name, $p := .Values.profiles }}
+            - name: config-{{ $name }}
+              mountPath: /seed/{{ $name }}
+              readOnly: true
+            {{- end }}
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+      containers:
+        - name: hermes
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: HERMES_HOME
+              value: /opt/data
+            # HOME lives on the volume too: the knowledge base and the tool
+            # caches resolve through Path.home() (~/.cache, ~/projects). With
+            # HOME=/root they land in the container's writable layer and the
+            # next restart throws them away.
+            - name: HOME
+              value: /opt/data
+            {{- if .Values.apiServer.enabled }}
+            - name: API_SERVER_PORT
+              value: {{ .Values.apiServer.port | quote }}
+            - name: API_SERVER_HOST
+              value: "0.0.0.0"
+            {{- if .Values.apiServer.corsOrigins }}
+            - name: API_SERVER_CORS_ORIGINS
+              value: {{ .Values.apiServer.corsOrigins | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or .Values.existingSecrets .Values.secrets }}
+          envFrom:
+            {{- if .Values.secrets }}
+            - secretRef:
+                name: {{ include "hermes-void.secretName" . }}
+            {{- end }}
+            {{- range .Values.existingSecrets }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+          {{- end }}
+          ports:
+            {{- if .Values.apiServer.enabled }}
+            - name: api-server
+              containerPort: {{ .Values.apiServer.port }}
+              protocol: TCP
+            {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.apiServer.enabled }}
+          readinessProbe:
+            tcpSocket:
+              port: api-server
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          {{- end }}
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "hermes --version >/dev/null"]
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+            {{- range $name, $p := .Values.profiles }}
+            {{- $home := include "hermes-void.profileHome" (dict "name" $name) }}
+            {{- if $.Values.configPersistence.enabled }}
+            # config.yaml lives on the config volume; the init container seeds
+            # it (from the ConfigMap) before this container starts.
+            - name: config
+              mountPath: {{ $home }}/config.yaml
+              subPath: {{ $name }}/config.yaml
+            {{- if $p.soul }}
+            - name: config
+              mountPath: {{ $home }}/SOUL.md
+              subPath: {{ $name }}/SOUL.md
+            {{- end }}
+            {{- end }}
+            {{- $secretRef := include "hermes-void.profileSecretRef" (dict "root" $ "name" $name "profile" $p) }}
+            {{- if $secretRef }}
+            - name: env-{{ $name }}
+              mountPath: {{ $home }}/.env
+              subPath: .env
+              readOnly: true
+            {{- end }}
+            {{- if $.Values.skillsPersistence.enabled }}
+            - name: skills
+              mountPath: {{ $home }}/skills
+              subPath: {{ $name }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        # Extra containers that share the pod network (sidecar services the
+        # agent talks to over 127.0.0.1 — keeps an unauthenticated HTTP API off
+        # the cluster network).
+        {{- with .Values.sidecars }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "hermes-void.pvcName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.configPersistence.enabled }}
+        - name: config
+          persistentVolumeClaim:
+            claimName: {{ include "hermes-void.configPvcName" . }}
+        {{- end }}
+        {{- if .Values.skillsPersistence.enabled }}
+        - name: skills
+          persistentVolumeClaim:
+            claimName: {{ include "hermes-void.skillsPvcName" . }}
+        {{- end }}
+        - name: bootstrap
+          configMap:
+            name: {{ include "hermes-void.bootstrapName" . }}
+            defaultMode: 0755
+        {{- range $name, $p := .Values.profiles }}
+        - name: config-{{ $name }}
+          configMap:
+            name: {{ include "hermes-void.configMapName" (dict "root" $ "name" $name) }}
+        {{- $secretRef := include "hermes-void.profileSecretRef" (dict "root" $ "name" $name "profile" $p) }}
+        {{- if $secretRef }}
+        - name: env-{{ $name }}
+          secret:
+            secretName: {{ $secretRef }}
+            defaultMode: 0400
+        {{- end }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

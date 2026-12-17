@@ -1,0 +1,123 @@
+{{- range $name, $p := .Values.profiles }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hermes-void.configMapName" (dict "root" $ "name" $name) }}
+  labels:
+    {{- include "hermes-void.labels" $ | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $p.config | nindent 4 }}
+  {{- if $p.soul }}
+  SOUL.md: |
+    {{- $p.soul | nindent 4 }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "hermes-void.bootstrapName" . }}
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+data:
+  bootstrap.sh: |
+    #!/bin/sh
+    # Prepare the volumes before the gateway starts.
+    #
+    # config.yaml / SOUL.md are NOT mounted from a ConfigMap: Hermes rewrites its
+    # own config (schema migrations, `config set`, multiplex flag), so the file
+    # must be writable. The ConfigMaps are seeds only, mounted at
+    # /seed/<profile>; each profile's config lives on the config PVC (or, when
+    # configPersistence is disabled, on the data volume). An existing config is
+    # migrated off the data volume on the first start of the new layout; the
+    # seed only fills an empty profile, unless profiles.<name>.reseed is true.
+    set -eu
+    DATA=/opt/data
+
+    mkdir -p "$DATA/projects" "$DATA/.cache" "$DATA/tools" "$DATA/profiles" "$DATA/.kube"
+    {{- range $name, $p := .Values.profiles }}
+    {{- if ne $name "default" }}
+    mkdir -p "$DATA/profiles/{{ $name }}"
+    {{- end }}
+    {{- end }}
+
+    seed_config() {
+      name="$1"; dir="$2"; reseed="$3"; src="/seed/$name"
+      mkdir -p "$dir"
+      if [ ! -s "$dir/config.yaml" ] || [ "$reseed" = "true" ]; then
+        if [ -f "$src/config.yaml" ]; then
+          cp "$src/config.yaml" "$dir/config.yaml"
+          echo "prepare: seeded $dir/config.yaml from the chart"
+        fi
+      fi
+      if [ -f "$src/SOUL.md" ] && { [ ! -s "$dir/SOUL.md" ] || [ "$reseed" = "true" ]; }; then
+        cp "$src/SOUL.md" "$dir/SOUL.md"
+        echo "prepare: seeded $dir/SOUL.md from the chart"
+      fi
+    }
+
+    {{- if .Values.configPersistence.enabled }}
+    # Config volume: /config-seed in this container; the main container mounts
+    # <profile>/config.yaml from it with subPath.
+    {{- range $name, $p := .Values.profiles }}
+    {{- if eq $name "default" }}
+    old_conf="/opt/data/config.yaml"; old_soul="/opt/data/SOUL.md"
+    {{- else }}
+    old_conf="/opt/data/profiles/{{ $name }}/config.yaml"; old_soul="/opt/data/profiles/{{ $name }}/SOUL.md"
+    {{- end }}
+    mkdir -p "/config-seed/{{ $name }}"
+    if [ ! -s "/config-seed/{{ $name }}/config.yaml" ] && [ -s "$old_conf" ]; then
+      cp -a "$old_conf" "/config-seed/{{ $name }}/config.yaml"
+      echo "prepare: migrated $old_conf -> /config-seed/{{ $name }}/config.yaml"
+    fi
+    if [ ! -s "/config-seed/{{ $name }}/SOUL.md" ] && [ -s "$old_soul" ]; then
+      cp -a "$old_soul" "/config-seed/{{ $name }}/SOUL.md"
+    fi
+    seed_config "{{ $name }}" "/config-seed/{{ $name }}" "{{ $p.reseed }}"
+    {{- end }}
+    {{- else }}
+    {{- range $name, $p := .Values.profiles }}
+    seed_config "{{ $name }}" "$DATA{{ if ne $name "default" }}/profiles/{{ $name }}{{ end }}" "{{ $p.reseed }}"
+    {{- end }}
+    {{- end }}
+
+    # Hermes is a git checkout on the volume so `hermes update` inside the pod
+    # persists across restarts. The image carries the seed at /opt/hermes/seed.
+    SEED=/opt/hermes/seed
+    CHECKOUT="$DATA/hermes"
+    if [ ! -d "$CHECKOUT/src/.git" ]; then
+      echo "prepare: seeding hermes git checkout from the image"
+      mkdir -p "$CHECKOUT"
+      cp -a "$SEED/src" "$CHECKOUT/src"
+      cp -a "$SEED/.venv" "$CHECKOUT/.venv"
+    elif [ "{{ .Values.hermes.syncFromImage }}" = "true" ]; then
+      seed_head=$(git -C "$SEED/src" rev-parse HEAD 2>/dev/null || echo none)
+      vol_head=$(git -C "$CHECKOUT/src" rev-parse HEAD 2>/dev/null || echo none)
+      if [ "$seed_head" != "$vol_head" ]; then
+        echo "prepare: reconciling hermes checkout $vol_head -> $seed_head (image)"
+        rm -rf "$CHECKOUT/src" "$CHECKOUT/.venv"
+        cp -a "$SEED/src" "$CHECKOUT/src"
+        cp -a "$SEED/.venv" "$CHECKOUT/.venv"
+      fi
+    fi
+
+    # Skills volume: one subdirectory per profile, mounted later with subPath.
+    # A profile whose subdirectory is still empty inherits whatever skills sat
+    # in its old location on the data volume (the first start after moving
+    # skills onto their own volume).
+    if [ -d /skills ]; then
+    {{- range $name, $p := .Values.profiles }}
+      mkdir -p "/skills/{{ $name }}"
+      {{- if eq $name "default" }}
+      old_skills="$DATA/skills"
+      {{- else }}
+      old_skills="$DATA/profiles/{{ $name }}/skills"
+      {{- end }}
+      if [ -d "$old_skills" ] && [ -z "$(ls -A "/skills/{{ $name }}" 2>/dev/null)" ]; then
+        echo "prepare: migrating skills $old_skills -> /skills/{{ $name }}"
+        cp -a "$old_skills/." "/skills/{{ $name }}/"
+      fi
+    {{- end }}
+    fi

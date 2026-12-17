@@ -1,0 +1,125 @@
+# Example values for the hermes-void chart. Copy to values.local.yaml (ignored
+# by git) and adjust. Credentials never belong in this file: put them in a
+# Secret and reference it from existingSecrets / profiles.<name>.existingSecret.
+image:
+  repository: ghcr.io/your-org/hermes-void
+  tag: v1.0.6-void2
+  pullPolicy: IfNotPresent
+
+# imagePullSecrets:
+#   - name: your-registry-secret
+
+# Secrets injected as env into the default profile (envFrom). One key per
+# Hermes credential, e.g. API_SERVER_KEY (>=16 chars) — the API server platform
+# is only enabled when it is present.
+existingSecrets:
+  - hermes-void-env
+
+extraEnv:
+  # Point the web tools at a self-hosted Firecrawl API (svc:3002 in the same
+  # namespace). No key needed for a keyless self-hosted deployment.
+  - name: FIRECRAWL_API_URL
+    value: http://firecrawl-api.hermes-agent.svc.cluster.local:3002
+
+# Kubeconfigs mounted from a Secret (they carry cluster credentials, so never
+# in git):
+#   kubectl -n hermes-agent create secret generic hermes-kubeconfigs \
+#     --from-file=cluster.conf=$HOME/.kube/config --dry-run=client -o yaml | kubectl apply -f -
+# extraEnv:
+#   - name: KUBECONFIG
+#     value: /opt/data/.kube/cluster.conf
+# extraVolumes:
+#   - name: kubeconfigs
+#     secret:
+#       secretName: hermes-kubeconfigs
+#       defaultMode: 420
+# extraVolumeMounts:
+#   - name: kubeconfigs
+#     mountPath: /opt/data/.kube/cluster.conf
+#     subPath: cluster.conf
+#     readOnly: true
+
+# Data volume (git checkout, state.db, sessions, memories), config volume
+# (config.yaml per profile) and skills volume (one subdir per profile).
+# `keep: true` adds helm.sh/resource-policy: keep; use a StorageClass whose
+# PVs are Retain (e.g. local-path-retain) so deleting the PVC keeps the data.
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: local-path-retain
+  keep: true
+
+configPersistence:
+  enabled: true
+  size: 1Gi
+  storageClass: local-path-retain
+  keep: true
+
+skillsPersistence:
+  enabled: true
+  size: 2Gi
+  storageClass: local-path-retain
+  keep: true
+
+apiServer:
+  enabled: true
+  port: 8642
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 1Gi
+  limits:
+    memory: 3Gi
+
+probes:
+  readiness:
+    initialDelaySeconds: 20
+    periodSeconds: 15
+    failureThreshold: 8
+  liveness:
+    initialDelaySeconds: 240
+    periodSeconds: 60
+    failureThreshold: 5
+
+# `default` is the root profile (/opt/data). Every other key becomes
+# /opt/data/profiles/<name>; the gateway multiplexes all of them in one
+# process. Each profile reads credentials from its own .env: give it
+# existingSecret (a Secret with a `.env` key) or inline env (test only) — a
+# named profile does NOT inherit the pod environment.
+profiles:
+  default:
+    reseed: false
+    config: |
+      model:
+        default: deepseek-v4-flash
+        provider: deepseek
+        context_length: 262144
+      toolsets:
+        - hermes-cli
+      agent:
+        max_turns: 150
+        tool_use_enforcement: auto
+        environment_probe: true
+      terminal:
+        backend: local
+        timeout: 180
+      approvals:
+        mode: smart
+        timeout: 300
+      display:
+        tool_progress: all
+      telegram:
+        require_mention: true
+      gateway:
+        multiplex_profiles: true
+
+# Example named profile:
+#   profiles:
+#     coder:
+#       reseed: false
+#       existingSecret: hermes-coder-env
+#       config: |
+#         model:
+#           default: deepseek-v4-flash
+#           provider: deepseek

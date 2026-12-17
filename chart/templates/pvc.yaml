@@ -1,0 +1,80 @@
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "hermes-void.pvcName" . }}
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+  {{- if or .Values.persistence.keep .Values.persistence.annotations }}
+  annotations:
+    {{- if .Values.persistence.keep }}
+    helm.sh/resource-policy: keep
+    {{- end }}
+    {{- with .Values.persistence.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  accessModes:
+    - {{ .Values.persistence.accessMode }}
+  {{- if .Values.persistence.storageClass }}
+  storageClassName: {{ .Values.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}
+{{- if and .Values.configPersistence.enabled (not .Values.configPersistence.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "hermes-void.configPvcName" . }}
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+  {{- if or .Values.configPersistence.keep .Values.configPersistence.annotations }}
+  annotations:
+    {{- if .Values.configPersistence.keep }}
+    helm.sh/resource-policy: keep
+    {{- end }}
+    {{- with .Values.configPersistence.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  accessModes:
+    - {{ .Values.configPersistence.accessMode }}
+  {{- if .Values.configPersistence.storageClass }}
+  storageClassName: {{ .Values.configPersistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.configPersistence.size }}
+{{- end }}
+{{- if and .Values.skillsPersistence.enabled (not .Values.skillsPersistence.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "hermes-void.skillsPvcName" . }}
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+  {{- if or .Values.skillsPersistence.keep .Values.skillsPersistence.annotations }}
+  annotations:
+    {{- if .Values.skillsPersistence.keep }}
+    helm.sh/resource-policy: keep
+    {{- end }}
+    {{- with .Values.skillsPersistence.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  accessModes:
+    - {{ .Values.skillsPersistence.accessMode }}
+  {{- if .Values.skillsPersistence.storageClass }}
+  storageClassName: {{ .Values.skillsPersistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.skillsPersistence.size }}
+{{- end }}

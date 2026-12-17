@@ -1,0 +1,183 @@
+# Hermes Agent on Void Linux (multi-arch) — image used by the hermes-void chart.
+#
+# There is no official multi-arch Void image on Docker Hub (voidlinux/voidlinux
+# is amd64 only), so the image is built from the official ROOTFS tarballs
+# (aarch64 and x86_64). scripts/prepare-rootfs.sh downloads them and repacks
+# them without /proc, /sys, /dev and /run: the container runtime provides those
+# at run time anyway, and some builders refuse to chown them.
+#
+# The image ships an operator toolbox (Kubernetes, IaC, cloud CLIs, JSON/YAML,
+# secrets, Python) so the agent can work on the cluster it runs in. Every
+# downloaded binary is version-pinned and sha256-verified, per architecture.
+#
+# Build for one architecture with --platform linux/arm64 or linux/amd64; the
+# ROOTFS in the build context is named void-<TARGETARCH>-ROOTFS.tar.gz.
+
+ARG TARGETARCH=arm64
+
+FROM scratch
+
+ARG TARGETARCH
+
+# Repacked ROOTFS, named by build platform (arm64 | amd64).
+ADD void-${TARGETARCH}-ROOTFS.tar.gz /
+
+ENV PATH=/opt/hermes/bin:/opt/data/hermes/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=C.UTF-8 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/data/hermes/.venv \
+    UV_PYTHON=/usr/bin/python3 \
+    UV_CACHE_DIR=/opt/uv-cache
+
+# base-devel and the -devel headers stay: a few locked dependencies
+# (ruamel.yaml.clib, pynacl) still compile from source on arm64.
+# The ROOTFS snapshot in live/current is old (2025-02-02) while xbps and its
+# libraries in the repos are current: updating only xbps leaves a transaction
+# that breaks the installed util-linux, so the whole base is upgraded first.
+RUN xbps-install -Syu xbps && \
+    xbps-install -Syu && \
+    xbps-install -Sy \
+        base-devel \
+        python3 python3-pip python3-devel uv \
+        bash sudo git curl wget ca-certificates openssh rsync \
+        unzip zip xz less vim nano tmux tree file which procps-ng psmisc lsof \
+        strace tcpdump netcat socat iproute2 bind-utils whois mtr iperf3 \
+        htop ncdu dust parallel \
+        jq yq ripgrep fd fzf bat delta jless httpie \
+        gnupg age sops restic sqlite skopeo k9s tzdata \
+        libffi-devel openssl-devel sqlite-devel libxml2-devel libxslt-devel libyaml-devel \
+        libX11 libxcb libXau libXdmcp libXext libXrender libXi libXtst libxkbcommon && \
+    rm -rf /var/cache/xbps
+
+# The X11 client libraries are not for a desktop session: `hermes pm install`
+# ships cua-driver and chromium, and both refuse to start without libX11.so.6
+# (cua-driver: "error while loading shared libraries: libX11.so.6"). Keeping the
+# libraries in the image means the PM-installed tools survive a pod restart.
+#
+# Upstream binaries Void does not package. Per-arch URLs use ${TARGETARCH};
+# the pinned checksums for both architectures live in the case block below.
+ARG KUBECTL_VERSION=v1.37.3
+ARG HELM_VERSION=v4.3.2
+ARG TERRAFORM_VERSION=1.17.2
+ARG PACKER_VERSION=1.16.3
+
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      arm64) \
+        kubectl_sha=da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f; \
+        helm_sha=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0; \
+        terraform_sha=858e08c181a76b6b223e8c767a8e983922eebe2d062db949a2de66ce040c368c; \
+        packer_sha=47f27ba2f2b313fc259e549d6bf9512b8f2a10fda9fdf4abd6aff8f267e7a032;; \
+      amd64) \
+        kubectl_sha=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c; \
+        helm_sha=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983; \
+        terraform_sha=e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b; \
+        packer_sha=9d625866a239583652e6ea210234abfd6416a27459cd482e5a03a845b9726d6c;; \
+      *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1;; \
+    esac; \
+    cd /tmp; \
+    curl -fsSL --retry 3 -o kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
+    echo "${kubectl_sha}  kubectl" | sha256sum -c -; \
+    install -m 0755 kubectl /usr/local/bin/kubectl; \
+    curl -fsSL --retry 3 -o helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz"; \
+    echo "${helm_sha}  helm.tgz" | sha256sum -c -; \
+    tar -xzf helm.tgz; \
+    install -m 0755 "linux-${TARGETARCH}/helm" /usr/local/bin/helm; \
+    curl -fsSL --retry 3 -o terraform.zip "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_${TARGETARCH}.zip"; \
+    echo "${terraform_sha}  terraform.zip" | sha256sum -c -; \
+    unzip -q terraform.zip -d /usr/local/bin terraform; \
+    curl -fsSL --retry 3 -o packer.zip "https://releases.hashicorp.com/packer/${PACKER_VERSION}/packer_${PACKER_VERSION}_linux_${TARGETARCH}.zip"; \
+    echo "${packer_sha}  packer.zip" | sha256sum -c -; \
+    unzip -q packer.zip -d /usr/local/bin packer; \
+    chmod 0755 /usr/local/bin/terraform /usr/local/bin/packer; \
+    rm -rf /tmp/kubectl /tmp/helm.tgz "/tmp/linux-${TARGETARCH}" /tmp/terraform.zip /tmp/packer.zip
+
+# Hermes itself: pinned uv sync against the repo's uv.lock. Plain pip cannot
+# build this graph — browser-harness pins pillow==12.3.0 while the project
+# overrides it to 13.0.0 through [tool.uv] override-dependencies.
+# The package refuses to build a wheel or sdist on purpose (setup.py guard:
+# "Building wheels or sdists for hermes-agent is not supported"), so the venv is
+# linked to the source tree — the editable install is the only supported layout
+# inside an image.
+# Extras are opt-in only (the [all] profile dropped them in favour of lazy
+# installs), so everything the running gateway needs is baked in here:
+#   firecrawl  — web search/extract against a self-hosted Firecrawl API
+#   messaging  — aiohttp (the api_server platform) + python-telegram-bot
+#   uvloop     — libuv event loop
+# Without `messaging` the gateway boots and then logs "API Server: aiohttp not
+# installed", no adapter starts and the readiness probe never passes.
+#
+# Hermes comes from the upstream git repository instead of a source snapshot:
+# the tree keeps its .git, so the install reports `Install method: git` and
+# `hermes update` runs inside the pod. The build happens on the path the volume
+# uses at run time (/opt/data/hermes) — the editable link and the venv shebangs
+# are absolute, so they must match; the finished tree is parked in
+# /opt/hermes/seed and the chart's initContainer copies it onto an empty volume.
+ARG HERMES_REPO=https://github.com/NousResearch/hermes-agent.git
+ARG HERMES_REF=v1.0.6
+RUN set -eux; \
+    mkdir -p /opt/data/hermes; \
+    git clone --depth 1 --branch "${HERMES_REF}" "${HERMES_REPO}" /opt/data/hermes/src; \
+    cd /opt/data/hermes/src; \
+    uv sync --frozen --no-dev --link-mode=copy --extra firecrawl --extra messaging --extra uvloop; \
+    rm -rf /opt/uv-cache; \
+    mkdir -p /opt/hermes; \
+    mv /opt/data/hermes /opt/hermes/seed; \
+    mkdir -p /opt/data
+
+COPY entrypoint.sh /usr/local/bin/hermes-entrypoint
+RUN chmod 0755 /usr/local/bin/hermes-entrypoint && mkdir -p /opt/data
+
+# PID 1 needs a reaper. Hermes warns about it ("this process is PID 1 with no
+# init above it ... orphaned child processes will not be reaped and accumulate as
+# zombies"): the gateway spawns terminals and tool processes, and any grandchild
+# that outlives its parent would hang around until the pod dies. tini reaps them.
+# Installed in its own layer, after the venv: adding a package here must not
+# invalidate the multi-GB uv sync layer, or every tweak becomes a full upload.
+RUN xbps-install -Sy tini && rm -rf /var/cache/xbps
+
+# Cloud/k8s CLIs Void does not package as binaries. These live in layers of
+# their own, AFTER the venv, so adding or bumping one never invalidates the
+# multi-GB uv sync layer.
+RUN xbps-install -Sy kustomize doctl && rm -rf /var/cache/xbps
+
+ARG AWSCLI_VERSION=2.44.2
+RUN set -eux; \
+    cd /tmp; \
+    case "${TARGETARCH}" in \
+      arm64) aws_arch=aarch64; aws_sha=cdd0573ef9b806a0509739f8bf4a500c6b754bfcebe72e3fe96c504e4634d56e;; \
+      amd64) aws_arch=x86_64; aws_sha=42d4fca8d3bbab5de734bab00318ddda03d61a7f7dac6dfda7b683b704c1001d;; \
+      *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1;; \
+    esac; \
+    curl -fsSL --retry 3 -o awscli.zip "https://awscli.amazonaws.com/awscli-exe-linux-${aws_arch}-${AWSCLI_VERSION}.zip"; \
+    echo "${aws_sha}  awscli.zip" | sha256sum -c -; \
+    unzip -q awscli.zip; \
+    ./aws/install --install-dir /opt/aws-cli --bin-dir /usr/local/bin; \
+    rm -rf awscli.zip aws
+
+# Python-based CLIs get their own venv on a uv-managed Python 3.12 (the system
+# Python is 3.14 and azure-cli does not support it). UV_PYTHON_INSTALL_DIR is
+# overridden only for the build: at runtime uv must keep its default so it
+# resolves into the user's HOME (on the volume), not the container layer.
+ARG AZURE_CLI_VERSION=2.94.1
+ARG OCI_CLI_VERSION=3.99.0
+RUN set -eux; \
+    UV_PYTHON=3.12 UV_PYTHON_INSTALL_DIR=/opt/uv-python uv venv --python 3.12 /opt/azure-cli; \
+    uv pip install --python /opt/azure-cli/bin/python --no-cache "azure-cli==${AZURE_CLI_VERSION}"; \
+    ln -sf /opt/azure-cli/bin/az /usr/local/bin/az; \
+    UV_PYTHON=3.12 UV_PYTHON_INSTALL_DIR=/opt/uv-python uv venv --python 3.12 /opt/oci-cli; \
+    uv pip install --python /opt/oci-cli/bin/python --no-cache "oci-cli==${OCI_CLI_VERSION}"; \
+    ln -sf /opt/oci-cli/bin/oci /usr/local/bin/oci; \
+    rm -rf /opt/uv-cache /root/.cache/uv
+
+ENV HERMES_HOME=/opt/data \
+    HERMES_WRITE_SAFE_ROOT=/opt/data \
+    HERMES_PYTHON=/opt/data/hermes/.venv/bin/python
+
+WORKDIR /opt/hermes
+VOLUME ["/opt/data"]
+EXPOSE 8642
+
+ENTRYPOINT ["/usr/local/bin/hermes-entrypoint"]
+CMD ["gateway", "run"]

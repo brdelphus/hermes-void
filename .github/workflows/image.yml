@@ -1,0 +1,68 @@
+name: image
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      hermes_ref:
+        description: 'hermes-agent git ref to bake in (default: tag without -voidN)'
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve image name, tag and hermes ref
+        id: meta
+        env:
+          HERMES_REF_INPUT: ${{ inputs.hermes_ref }}
+        run: |
+          set -eu
+          owner="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "image=ghcr.io/${owner}/hermes-void" >> "$GITHUB_OUTPUT"
+          tag="${GITHUB_REF_NAME}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          ref="${HERMES_REF_INPUT}"
+          [ -n "$ref" ] || ref="${tag%%-void*}"
+          echo "hermes_ref=${ref}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare Void ROOTFS for both architectures
+        run: |
+          set -eu
+          mkdir -p build-ctx
+          for arch in amd64 arm64; do
+            ARCH="$arch" ./scripts/prepare-rootfs.sh
+            cp "$HOME/.cache/hermes-void/void-${arch}-ROOTFS.tar.gz" build-ctx/
+          done
+          cp image/Dockerfile image/entrypoint.sh build-ctx/
+
+      - name: Build and push (linux/amd64, linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: build-ctx
+          file: build-ctx/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:latest
+          build-args: |
+            HERMES_REF=${{ steps.meta.outputs.hermes_ref }}

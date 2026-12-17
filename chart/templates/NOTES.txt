@@ -1,0 +1,17 @@
+Hermes Agent (Void Linux) — release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl -n {{ .Release.Namespace }} logs -f deploy/{{ include "hermes-void.fullname" . }}
+
+{{- if .Values.apiServer.enabled }}
+
+Reach the in-cluster API from another host (do not expose port {{ .Values.apiServer.port }} publicly):
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "hermes-void.fullname" . }} {{ .Values.apiServer.port }}:{{ .Values.service.port }}
+  hermes peer add {{ .Release.Name }} --url http://127.0.0.1:{{ .Values.apiServer.port }} --key "$API_SERVER_KEY"
+
+The API_SERVER_KEY must match the one in the pod's Secret ({{ include "hermes-void.secretName" . }}).
+{{- end }}
+
+Data volume: {{ include "hermes-void.pvcName" . }} ({{ .Values.persistence.size }}, {{ .Values.persistence.storageClass }}).
+Credentials come from {{ if .Values.existingSecrets }}{{ join ", " .Values.existingSecrets }}{{ else }}no external Secret — set values.existingSecrets / values.secrets{{ end }}.

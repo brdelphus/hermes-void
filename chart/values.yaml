@@ -1,0 +1,181 @@
+# Defaults for the hermes-void chart.
+#
+# The image is built from ./image/Dockerfile: a Void Linux ROOTFS (amd64 or
+# arm64) + python3 + a sealed venv. Nothing here assumes a Debian/Ubuntu base,
+# so do not swap in the upstream image without also revisiting the entrypoint
+# and paths.
+
+image:
+  repository: ghcr.io/your-org/hermes-void
+  tag: v1.0.6-void2
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+replicaCount: 1
+
+# Hermes is installed from git on the data volume (one checkout per install,
+# not per profile). The image ships a seed checkout at /opt/hermes/seed; the
+# prepare initContainer copies it onto an empty volume and, when syncFromImage
+# is true, reconciles an existing checkout to the seed's commit — so bumping
+# image.tag (the upstream ref is baked into the image) is the upgrade path.
+# Set syncFromImage: false to keep an in-pod `hermes update` across upgrades.
+hermes:
+  syncFromImage: true
+
+# Entrypoint arguments. The gateway is the only long-running mode; override for
+# a one-shot container (e.g. ["agent", "--prompt", "hi"]).
+args:
+  - gateway
+  - run
+
+# Profiles served by the gateway. `default` is the root profile (home
+# /opt/data). Any other key becomes a named profile (home
+# /opt/data/profiles/<name>) and the gateway multiplexes all of them in one
+# process — no per-profile gateway needed.
+#
+# Per profile:
+#   config          full config.yaml, rendered into a ConfigMap that seeds the
+#                   profile's config file on the first start. Hermes rewrites its
+#                   config (migrations, `config set`), so the file lives writable
+#                   on the config PVC (configPersistence) — the ConfigMap is a
+#                   seed, not a mount, and edits here only reach an existing
+#                   install with reseed: true.
+#   soul            optional SOUL.md content (same seed ConfigMap).
+#   reseed          overwrite config.yaml/SOUL.md on the config volume from the
+#                   ConfigMap on the next start (one-shot: set it back to false).
+#   existingSecret  Secret whose `.env` key holds the profile's credentials,
+#                   mounted at <home>/.env. Needed for named profiles under
+#                   multiplexing: their secrets come from their own .env, not
+#                   from the pod's process environment.
+#   env             inline KEY: value map rendered into a chart-managed Secret's
+#                   `.env`. Local testing only — committed here stays in git.
+profiles:
+  default:
+    reseed: false
+    config: |
+      model:
+        default: deepseek-v4-flash
+        provider: deepseek
+      toolsets:
+        - hermes-cli
+      agent:
+        max_turns: 150
+        tool_use_enforcement: auto
+      web:
+        backend: firecrawl
+      telegram:
+        require_mention: true
+        typing_indicator: true
+      gateway:
+        multiplex_profiles: true
+    soul: ""
+
+# Secret that supplies provider/platform credentials as environment variables
+# (DEEPSEEK_API_KEY, TELEGRAM_BOT_TOKEN, API_SERVER_KEY, ...) to the default
+# profile. Keep it out of git: create it with kubectl, SOPS or External Secrets.
+existingSecrets: []
+
+# Inline key/values rendered into a chart-managed Secret (default profile env).
+# Intended for local testing only.
+secrets: {}
+
+# Extra plain environment variables.
+extraEnv: []
+
+# Extra pods volumes/mounts, rendered verbatim. Use these for things the chart
+# does not model itself (kubeconfigs, cloud credentials, scratch disks) instead
+# of patching the Deployment, which the next upgrade reverts.
+extraVolumes: []
+extraVolumeMounts: []
+
+# Extra containers sharing the pod network (rendered verbatim). Meant for
+# local services the agent talks to over 127.0.0.1 — see values.example.yaml.
+sidecars: []
+
+# Data volume: Hermes git checkout, state.db, sessions, memories, auth, logs.
+persistence:
+  enabled: true
+  existingClaim: ""
+  size: 5Gi
+  accessMode: ReadWriteOnce
+  # Empty = the cluster default StorageClass. For a k3s local-path cluster use
+  # a Retain variant (e.g. local-path-retain): plain local-path deletes the PV
+  # when the PVC goes, and the agent's memory goes with it.
+  storageClass: ""
+  annotations: {}
+  # helm.sh/resource-policy: keep — `helm uninstall` leaves the PVC behind.
+  keep: true
+
+# Config volume: <profile>/config.yaml and SOUL.md, writable (Hermes migrates
+# and rewrites its own config). Separate from the data volume so a config can be
+# backed up, diffed or reset without touching sessions/memory.
+configPersistence:
+  enabled: true
+  existingClaim: ""
+  size: 1Gi
+  accessMode: ReadWriteOnce
+  storageClass: ""
+  annotations: {}
+  keep: true
+
+# Skills volume: one subdirectory per profile (<name>), mounted at that
+# profile's skills/ path. Separate from the data volume so the skills library
+# can be backed up, reset or shared without touching sessions/memory.
+skillsPersistence:
+  enabled: true
+  existingClaim: ""
+  size: 2Gi
+  accessMode: ReadWriteOnce
+  storageClass: ""
+  annotations: {}
+  keep: true
+
+# In-cluster API used by `hermes peer` from another host (kubectl port-forward).
+apiServer:
+  enabled: true
+  port: 8642
+  corsOrigins: ""
+
+service:
+  type: ClusterIP
+  port: 8642
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  fsGroup: 1000
+
+securityContext: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 4Gi
+
+probes:
+  readiness:
+    initialDelaySeconds: 15
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 4
+  liveness:
+    initialDelaySeconds: 120
+    periodSeconds: 60
+    timeoutSeconds: 10
+    failureThreshold: 5
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Extra manifests (for k8s resources this chart does not model).
+extraObjects: []

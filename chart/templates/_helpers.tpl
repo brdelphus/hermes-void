@@ -1,0 +1,130 @@
+{{/* Chart name and version as used by the chart label. */}}
+{{- define "hermes-void.name" -}}
+{{- .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "hermes-void.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "hermes-void.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "hermes-void.labels" -}}
+helm.sh/chart: {{ include "hermes-void.chart" . }}
+{{ include "hermes-void.selectorLabels" . }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/component: agent
+{{- end -}}
+
+{{- define "hermes-void.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "hermes-void.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "hermes-void.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "hermes-void.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "hermes-void.secretName" -}}
+{{- printf "%s-env" (include "hermes-void.fullname" .) -}}
+{{- end -}}
+
+{{- define "hermes-void.pvcName" -}}
+{{- if .Values.persistence.existingClaim -}}
+{{- .Values.persistence.existingClaim -}}
+{{- else -}}
+{{- printf "%s-data" (include "hermes-void.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "hermes-void.configPvcName" -}}
+{{- if .Values.configPersistence.existingClaim -}}
+{{- .Values.configPersistence.existingClaim -}}
+{{- else -}}
+{{- printf "%s-config" (include "hermes-void.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "hermes-void.skillsPvcName" -}}
+{{- if .Values.skillsPersistence.existingClaim -}}
+{{- .Values.skillsPersistence.existingClaim -}}
+{{- else -}}
+{{- printf "%s-skills" (include "hermes-void.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+ConfigMap holding a profile's config.yaml / SOUL.md.
+Args: dict "root" $ "name" <profile>
+*/}}
+{{- define "hermes-void.configMapName" -}}
+{{- if eq .name "default" -}}
+{{- printf "%s-config-seed" (include "hermes-void.fullname" .root) -}}
+{{- else -}}
+{{- printf "%s-config-seed-%s" (include "hermes-void.fullname" .root) .name -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Chart-managed Secret carrying a profile's .env (from profiles.<name>.env). */}}
+{{- define "hermes-void.profileSecretName" -}}
+{{- if eq .name "default" -}}
+{{- printf "%s-env" (include "hermes-void.fullname" .root) -}}
+{{- else -}}
+{{- printf "%s-env-%s" (include "hermes-void.fullname" .root) .name -}}
+{{- end -}}
+{{- end -}}
+
+{{/* ConfigMap carrying the prepare initContainer's bootstrap.sh. */}}
+{{- define "hermes-void.bootstrapName" -}}
+{{- printf "%s-bootstrap" (include "hermes-void.fullname" .) -}}
+{{- end -}}
+
+{{/* Hermes home inside the container for a profile. Args: dict "name" <profile> */}}
+{{- define "hermes-void.profileHome" -}}
+{{- if eq .name "default" -}}
+/opt/data
+{{- else -}}
+{{- printf "/opt/data/profiles/%s" .name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Secret name that holds a profile's .env: the external one if declared, else the
+chart-managed one when inline env is set, else empty.
+Args: dict "root" $ "name" <profile> "profile" <profile values>
+*/}}
+{{- define "hermes-void.profileSecretRef" -}}
+{{- if .profile.existingSecret -}}
+{{- .profile.existingSecret -}}
+{{- else if .profile.env -}}
+{{- include "hermes-void.profileSecretName" (dict "root" .root "name" .name) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Checksum of everything that shapes the pod, so upgrades roll it: per-profile
+config/soul/secret, image tag, args, secrets and the skills volume settings.
+*/}}
+{{- define "hermes-void.podChecksum" -}}
+{{- $profiles := dict -}}
+{{- range $name, $p := .Values.profiles -}}
+{{- $_ := set $profiles $name (printf "%s|%s|%s|%s" (default "" $p.config) (default "" $p.soul) (default "" $p.existingSecret) (toString $p.reseed)) -}}
+{{- end -}}
+{{- printf "%s|%s|%s|%s|%s|%s" (toJson $profiles) .Values.image.tag (toString .Values.args) (toString .Values.secrets) (toJson .Values.skillsPersistence) (toJson .Values.configPersistence) | sha256sum -}}
+{{- end -}}

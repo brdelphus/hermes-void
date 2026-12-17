@@ -1,0 +1,17 @@
+{{- if .Values.apiServer.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "hermes-void.fullname" . }}
+  labels:
+    {{- include "hermes-void.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: api-server
+      port: {{ .Values.service.port }}
+      targetPort: api-server
+      protocol: TCP
+  selector:
+    {{- include "hermes-void.selectorLabels" . | nindent 4 }}
+{{- end }}

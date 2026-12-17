@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# hermes-remote — open the local Hermes CLI against an agent that runs in a
+# Kubernetes cluster (gateway serving the OpenAI-compatible api_server platform
+# on 8642). It is a port-forward plus `hermes chat --base-url`.
+#
+#   hermes-remote                        # interactive chat
+#   hermes-remote -q "check the disk"    # one-shot
+#   hermes-remote -- --model foo         # anything after `--` goes to hermes chat
+#
+# Environment overrides:
+#   HERMES_REMOTE_NS       namespace           (default hermes-agent)
+#   HERMES_REMOTE_SVC      service             (default hermes-hermes-void)
+#   HERMES_REMOTE_SECRET   Secret with API_SERVER_KEY (default hermes-void-env)
+#   HERMES_REMOTE_PORT     local port          (default 18646, next free if busy)
+#   HERMES_REMOTE_MODEL    model name to send  (default hermes-agent)
+#   KUBECONFIG             standard kubectl variable (uses the current context)
+set -euo pipefail
+
+NS="${HERMES_REMOTE_NS:-hermes-agent}"
+SVC="${HERMES_REMOTE_SVC:-hermes-hermes-void}"
+SECRET="${HERMES_REMOTE_SECRET:-hermes-void-env}"
+MODEL="${HERMES_REMOTE_MODEL:-hermes-agent}"
+
+KEY="$(kubectl -n "$NS" get secret "$SECRET" -o jsonpath='{.data.API_SERVER_KEY}' | base64 -d)"
+[[ -n "$KEY" ]] || { echo "hermes-remote: API_SERVER_KEY missing in secret $NS/$SECRET" >&2; exit 1; }
+
+PORT="${HERMES_REMOTE_PORT:-18646}"
+while (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; do
+  PORT=$((PORT + 1))
+done
+
+kubectl -n "$NS" port-forward "svc/$SVC" "$PORT:8642" >/dev/null 2>&1 &
+PF_PID=$!
+cleanup() { kill "$PF_PID" 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
+
+for _ in $(seq 1 40); do
+  if (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; then break; fi
+  sleep 0.25
+done
+if ! (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null; then
+  echo "hermes-remote: port-forward to $NS/$SVC did not come up" >&2
+  exit 1
+fi
+
+exec hermes chat --base-url "http://127.0.0.1:$PORT/v1" --api-key "$KEY" -m "$MODEL" "$@"

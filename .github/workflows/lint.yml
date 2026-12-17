@@ -1,0 +1,16 @@
+name: lint
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: helm lint
+        run: helm lint ./chart -f values.example.yaml
+      - name: helm template
+        run: helm template hermes ./chart -n hermes -f values.example.yaml >/dev/null

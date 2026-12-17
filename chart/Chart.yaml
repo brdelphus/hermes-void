@@ -1,0 +1,13 @@
+apiVersion: v2
+name: hermes-void
+description: Hermes Agent on a Void Linux image (multi-arch) with a baked-in operator toolbox
+type: application
+version: 0.3.0
+appVersion: "v1.0.6"
+keywords:
+  - hermes
+  - ai-agent
+  - voidlinux
+  - arm64
+  - amd64
+home: https://hermes-agent.nousresearch.com
