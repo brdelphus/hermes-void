@@ -62,6 +62,8 @@ What the chart gives you:
     chart/                      the hermes-void Helm chart
     docker/                     Docker Compose stack with the same layout (no k8s)
     values.example.yaml         documented, generic values (copy to values.local.yaml)
+    skill-audit.md              what installed skills cost and how to audit / disable them
+    upgrade.md                  upgrade path: Hermes, the image, chart pins, every backend
     scripts/build-local.sh      build + push the image for amd64 and arm64 (manifest list)
     scripts/register-binfmt.sh  register qemu-aarch64-static for cross-arch builds
     scripts/prepare-rootfs.sh   fetch + repack a Void ROOTFS (ARCH=arm64|amd64)
