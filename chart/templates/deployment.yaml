@@ -173,8 +173,22 @@ spec:
             failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
           {{- end }}
           livenessProbe:
+            {{- if .Values.apiServer.enabled }}
+            # Cheap HTTP probe against the gateway's own /health (no auth, ms).
+            # Never probe with `hermes --version`: it runs the synchronous update
+            # check (network, 6h cache) and takes 10-13s in a cold pod, so a 10s
+            # timeout restart-loops the container (SIGTERM, exit 143).
+            httpGet:
+              path: /health
+              port: api-server
+            {{- else if .Values.dashboard.enabled }}
+            httpGet:
+              path: /api/health
+              port: dashboard
+            {{- else }}
             exec:
               command: ["/bin/sh", "-c", "hermes --version >/dev/null"]
+            {{- end }}
             initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
             timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}

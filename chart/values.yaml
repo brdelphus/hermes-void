@@ -300,6 +300,9 @@ probes:
     periodSeconds: 15
     timeoutSeconds: 5
     failureThreshold: 4
+  # Liveness is an HTTP GET (/health on the api-server, or /api/health on the
+  # dashboard when the api-server is off) — it costs nothing and needs no shell.
+  # Keep this timeout generous anyway: it only applies to that GET.
   liveness:
     initialDelaySeconds: 120
     periodSeconds: 60
