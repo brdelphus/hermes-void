@@ -26,7 +26,7 @@ ARG TARGETARCH
 # + git + kubectl/helm. The chart's `prepare` initContainer clones Hermes onto the
 # volume and runs `uv sync` + `hermes pm install` there, so the image stays small
 # and the dependency store matches the node that runs the pod.
-# BAKE_DEPS=true — checkout, PM stores and the dashboard build are baked into the
+# BAKE_DEPS=true — checkout, PM stores and the Webapp build are baked into the
 # image (the multi-GB image) for clusters whose pods have no egress.
 #
 # TOOLBOX=full adds the operator toolbox (cloud CLIs, IaC, k8s utilities) on top
@@ -181,7 +181,7 @@ RUN set -eux; \
 # Hermes itself, when BAKE_DEPS=true (baked profile). With the default
 # BAKE_DEPS=false the chart's init container does exactly this on the volume:
 # `git clone` the pinned ref, `uv sync`, `hermes pm install`, and builds the
-# dashboard with the PM-managed node. What follows only runs in the baked build.
+# Webapp with the PM-managed node. What follows only runs in the baked build.
 #
 # Pinned uv sync against the repo's uv.lock. Plain pip cannot
 # build this graph — browser-harness pins pillow==12.3.0 while the project
@@ -203,7 +203,8 @@ RUN set -eux; \
 # The PM closure (pm install) is baked here, while the checkout still sits on the
 # runtime path (/opt/data/hermes/src) so the install key matches: the tool
 # closure (ffmpeg, node, pnpm, ripgrep, chromium, cua-driver) and the isolated
-# venv for the `web` extra the dashboard needs. They land in two different stores
+# venv for the `web` extra the HTTP stack (webapp, API) needs. They land in two
+# different stores
 # on HERMES_HOME — the tool closure in `tools/` (1.5 GB), the venv in
 # `installs/<key>/` (325 MB) — so both are moved out and seeded. Without it a pod start built that
 # environment itself — a download and a compile in the middle of boot, in whatever
@@ -240,17 +241,18 @@ RUN set -eux; \
     fi; \
     mkdir -p /opt/data /opt/hermes/bin
 
-# Web dashboard (SPA) compiled into the image so `hermes dashboard` serves it
-# as-is: at run time nothing may need node or pnpm. Without this layer the
-# dashboard rebuilds from source on first start, and Hermes only treats a
-# build as current when it was made by its own PM-managed node — a distro node
-# does not count, so the build would always be attempted.
+# Webapp renderer (the gateway's browser workspace) compiled into the image so
+# the pod serves it as-is: at run time nothing may need node or pnpm. Without
+# this layer the renderer is rebuilt from source on first start, and Hermes only
+# treats a build as current when it was made by its own PM-managed node — a
+# distro node does not count, so the build would always be attempted.
 #
-# Node 26.12.1 and pnpm 12.15.0 are the exact pins from the checkout's
-# pm/lock.json (the dashboard refuses node < 26; Void ships 24). Both, the
-# node_modules tree and the icons are deleted in the same layer: they exist
-# only during the build. Build order matters — icons come from the venv's
-# Pillow + resvg-py, the bundle from vite/rolldown.
+# `hermes dashboard` (the standalone SPA) is deprecated upstream and replaces
+# nothing here: this chart serves the Webapp on the gateway's own listener. Node
+# 26.12.1 and pnpm 12.15.0 are the exact pins from the checkout's pm/lock.json
+# (the renderer refuses node < 26; Void ships 24). Both, the node_modules tree
+# and the build workspace are deleted in the same layer: they exist only during
+# the build.
 ARG NODE_VERSION=26.12.1
 ARG PNPM_VERSION=12.15.0
 RUN set -eux; \
@@ -269,11 +271,9 @@ RUN set -eux; \
     export PATH=/opt/node/bin:${PATH}; \
     npm install -g --prefix /opt/node "pnpm@${PNPM_VERSION}"; \
     cd /opt/hermes/seed/src; \
-    /opt/hermes/seed/.venv/bin/python -I scripts/generate_icons.py --source . --out /tmp/hermes-icons >/tmp/icons.log 2>&1 || { tail -20 /tmp/icons.log; exit 1; }; \
-    node scripts/build/node-deps.mjs --source . --workspace web; \
-    node scripts/build/web.mjs --source . --icons /tmp/hermes-icons --out hermes_cli/web_dist; \
-    test -s hermes_cli/web_dist/index.html; \
-    rm -rf /tmp/hermes-icons /tmp/icons.log /opt/node \
+    node apps/desktop/scripts/build-webapp.mjs >/tmp/webapp.log 2>&1 || { tail -30 /tmp/webapp.log; exit 1; }; \
+    test -s apps/desktop/dist-webapp/index.html; \
+    rm -rf /tmp/webapp.log /opt/node /opt/hermes/seed/src/.build \
         /opt/hermes/seed/src/node_modules /opt/hermes/seed/src/web/node_modules \
         /opt/hermes/seed/src/ui-tui/node_modules /opt/hermes/seed/src/apps/*/node_modules \
         /root/.local/share/pnpm /root/.cache /root/.npm;
@@ -316,7 +316,7 @@ RUN set -eux; \
 ENV HERMES_HOME=/opt/data \
     HERMES_WRITE_SAFE_ROOT=/opt/data \
     HERMES_PYTHON=/opt/data/hermes/.venv/bin/python \
-    HERMES_WEB_DIST=/opt/data/hermes/src/hermes_cli/web_dist
+    HERMES_WEBAPP_DIST=/opt/data/hermes/src/apps/desktop/dist-webapp
 
 WORKDIR /opt/hermes
 VOLUME ["/opt/data"]

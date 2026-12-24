@@ -125,21 +125,23 @@ else
     echo "prepare: no hermes in $CHECKOUT/.venv — skipping pm stores" >&2
 fi
 
-# Dashboard SPA. A baked image compiles it into the tree; a slim one has no node
-# until the PM closure lands, so the build runs here, once per volume, with the
-# node Hermes installed itself (a distro node is not accepted — the dashboard
-# only trusts a build made by its own PM-managed node).
-DIST="$CHECKOUT/src/hermes_cli/web_dist"
+# Webapp renderer: the gateway's browser workspace (`hermes dashboard` is
+# deprecated upstream and replaces nothing here). A baked image compiles it into
+# the tree; a slim one has no node until the PM closure lands, so the build runs
+# here, once per volume, with the node Hermes installed itself (the receipt is
+# only trusted from the PM node — a distro node does not count).
+DIST="$CHECKOUT/src/apps/desktop/dist-webapp"
 if [ ! -s "$DIST/index.html" ] && [ -x "$CHECKOUT/.venv/bin/python" ]; then
-    echo "prepare: building the dashboard SPA"
+    echo "prepare: building the Webapp renderer"
     (
         cd "$CHECKOUT/src"
-        HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/python" -c 'import sys; from pathlib import Path; from hermes_cli.main_web_build import _build_web_ui; sys.exit(0 if _build_web_ui(Path(sys.argv[1]), fatal=True) else 1)' "$CHECKOUT/src/web"
-    ) || { echo "prepare: the dashboard build failed" >&2; exit 1; }
+        HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/python" -c 'from pathlib import Path; from hermes_cli.source_build import build_source_webapp, source_build_env; build_source_webapp(Path.cwd(), env=source_build_env(explicit=True), explicit=True)'
+    ) || { echo "prepare: the Webapp build failed" >&2; exit 1; }
     test -s "$DIST/index.html"
     rm -rf "$CHECKOUT/src/node_modules" "$CHECKOUT/src/web/node_modules" \
-           "$CHECKOUT/src/ui-tui/node_modules" "$CHECKOUT/src/apps/"*/node_modules
-    echo "prepare: dashboard SPA built ($(du -sh "$DIST" | cut -f1))"
+           "$CHECKOUT/src/ui-tui/node_modules" "$CHECKOUT/src/apps/"*/node_modules \
+           "$CHECKOUT/src/.build"
+    echo "prepare: Webapp renderer built ($(du -sh "$DIST" | cut -f1))"
 fi
 
 # Bundled skills: the image ships the repo's skills/ tree at

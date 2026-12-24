@@ -74,7 +74,7 @@ reconciles its checkout to it on start.
    `prepare` runs on the new pod: with `hermes.syncFromImage: true` (default) it
    compares the seed commit with the volume checkout and, when they differ,
    replaces `/opt/data/hermes/src` + `.venv` from the image. The PM stores and
-   the dashboard SPA follow the same architecture markers; a store from another
+   the Webapp bundle follow the same architecture markers; a store from another
    platform is rebuilt, never trusted.
 
 6. Prove the release that shipped, from the git checkout (not `hermes --version`):
@@ -225,7 +225,7 @@ Same pins, environment-driven:
 
 `prepare` is a one-shot service (`restart: "no"`) that runs again on `up` and
 re-bootstraps the volume like the chart's init container (clone/ref reconcile,
-PM stores, dashboard SPA, skills seed, hy_memory plugin fetch). The Hy-Memory
+PM stores, Webapp bundle, skills seed, hy_memory plugin fetch). The Hy-Memory
 venv has the same caveat as the chart: a `MEMORY_PACKAGE` bump needs the venv
 deleted and the service restarted.
 
@@ -245,8 +245,8 @@ deleted and the service restarted.
       hermes -z "Quote the index description of image-toolbox"    # skills seed
 
 Also check, from inside the pod: `/health` 200, `/api/sessions` 401 without a key
-and 200 with `Authorization: Bearer $API_SERVER_KEY`, the dashboard login
-(`POST /auth/password-login`, `provider: basic`), and `vk.py stats` / `hermes pm
+and 200 with `Authorization: Bearer $API_SERVER_KEY`, the Webapp login
+(`POST /auth/password-login`, `provider: basic`, on the 9120 listener), and `vk.py stats` / `hermes pm
 doctor` where the install uses them.
 
 Noise that is not a failure: `hermes doctor` reports `.env file missing` (env

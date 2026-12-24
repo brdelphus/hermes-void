@@ -1,7 +1,7 @@
 {{- if .Values.ingress.enabled }}
 {{- $fullname := include "hermes-void.fullname" . }}
 {{- $api := .Values.ingress.api }}
-{{- $dash := .Values.ingress.dashboard }}
+{{- $webapp := .Values.ingress.webapp }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -30,13 +30,13 @@ spec:
     {{- if $api.host }}{{- $_ := set $apiRule "host" $api.host }}{{- end }}
     {{- $rules = append $rules $apiRule }}
     {{- end }}
-    {{- if and $dash.enabled .Values.dashboard.enabled }}
-    {{- $dashRule := dict "http" (dict "paths" (list (dict
-          "path" $dash.path
+    {{- if and $webapp.enabled .Values.webapp.enabled }}
+    {{- $webappRule := dict "http" (dict "paths" (list (dict
+          "path" $webapp.path
           "pathType" "Prefix"
-          "backend" (dict "service" (dict "name" $fullname "port" (dict "name" "dashboard")))))) }}
-    {{- if $dash.host }}{{- $_ := set $dashRule "host" $dash.host }}{{- end }}
-    {{- $rules = append $rules $dashRule }}
+          "backend" (dict "service" (dict "name" $fullname "port" (dict "name" "webapp")))))) }}
+    {{- if $webapp.host }}{{- $_ := set $webappRule "host" $webapp.host }}{{- end }}
+    {{- $rules = append $rules $webappRule }}
     {{- end }}
     {{- toYaml $rules | nindent 4 }}
 {{- end }}

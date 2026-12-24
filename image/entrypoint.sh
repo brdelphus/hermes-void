@@ -37,6 +37,6 @@ if [ "$#" -eq 0 ]; then
     set -- gateway run
 fi
 
-# hermes-run supervises the dashboard next to the main Hermes process when
-# HERMES_DASHBOARD is truthy (see ./hermes-run.sh).
+# hermes-run execs the main Hermes process and forwards signals (see
+# ./hermes-run.sh). The Webapp is a listener on that same gateway process.
 exec tini -g -- /usr/local/bin/hermes-run "$@"

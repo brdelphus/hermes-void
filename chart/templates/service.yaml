@@ -1,4 +1,4 @@
-{{- if or .Values.apiServer.enabled .Values.dashboard.enabled }}
+{{- if or .Values.apiServer.enabled .Values.webapp.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -14,10 +14,10 @@ spec:
       targetPort: api-server
       protocol: TCP
     {{- end }}
-    {{- if .Values.dashboard.enabled }}
-    - name: dashboard
-      port: {{ .Values.dashboard.port }}
-      targetPort: dashboard
+    {{- if .Values.webapp.enabled }}
+    - name: webapp
+      port: {{ .Values.webapp.port }}
+      targetPort: webapp
       protocol: TCP
     {{- end }}
   selector:

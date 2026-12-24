@@ -37,15 +37,15 @@ What the chart gives you:
 - **Multi-profile**: a `profiles` map; `default` plus any number of named
   profiles multiplexed by one gateway process, each with its own `.env`
   credentials and its own skills directory.
-- **Web dashboard compiled into the image** and started with the gateway in the
-  same container (`dashboard.enabled`), served with `--skip-build` — no node or
-  pnpm at run time.
+- **Webapp compiled into the image** and served by the gateway's own HTTP
+  listener (`webapp.enabled`) — the browser workspace upstream points at since
+  `hermes dashboard` is deprecated upstream. No node or pnpm at run time.
 - **Exposure on your terms**: `service.type` is `ClusterIP` by default;
   `LoadBalancer`/`NodePort` are opt-in, and **Ingress (networking.k8s.io/v1) or
-  Gateway API HTTPRoute** can route the API (8642) and the dashboard (9119)
+  Gateway API HTTPRoute** can route the API (8642) and the Webapp (9120)
   separately.
 - **No secrets in the chart**: credentials come from Secrets you create.
-- **From a phone**: a Telegram bot the gateway polls, the dashboard in a mobile
+- **From a phone**: a Telegram bot the gateway polls, the Webapp in a mobile
   browser, or the official Hermes Mobile app attaching to this install — see
   [Telegram](#telegram) and [Use it from a phone](#use-it-from-a-phone).
 - **Or no Kubernetes at all**: `docker/` is a Compose stack with the same image
@@ -55,9 +55,9 @@ What the chart gives you:
 
     image/Dockerfile            Void ROOTFS + runtime (+ headless browsers, + the
                                 skills seed); with BAKE_DEPS the Hermes checkout,
-                                its dependency stores and the web dashboard too
+                                its dependency stores and the Webapp bundle too
     image/entrypoint.sh         seed safety net + exec tini -g hermes-run <args>
-    image/hermes-run.sh         supervises the dashboard next to the main process
+    image/hermes-run.sh         execs the main process and forwards signals
     skills/                     skills built into the image and installed per profile
     chart/                      the hermes-void Helm chart
     docker/                     Docker Compose stack with the same layout (no k8s)
@@ -103,8 +103,8 @@ What the chart gives you:
   3. `hermes pm install --tools-only`, then `--extra <name>` per
      `bootstrap.pmExtras` — the tool closure (ffmpeg, chromium, node, pnpm,
      python, ripgrep, cua-driver) and the isolated venvs Hermes manages itself,
-  4. the dashboard SPA, built with the PM-managed node (a distro node is not
-     accepted — the dashboard only trusts its own build),
+  4. the Webapp renderer, built with the PM-managed node (a distro node is not
+     accepted — the bundle is only trusted when its own PM node built it),
   5. `uname -m` written next to each store as an architecture marker: a store
      built for another platform is rebuilt, never trusted.
   That needs **HTTPS egress from the pod** to the git host, PyPI and the npm
@@ -179,14 +179,14 @@ The workflow can also be dispatched by hand, picking a build profile:
 - `BAKE_DEPS=false` (default, the plain tag) — Void + python3 + uv + git +
   kubectl/helm + the headless browsers + the skills seed. The chart installs
   Hermes and its dependency stores on the volume. Small image, pods need egress.
-- `BAKE_DEPS=true` (`-baked`) — checkout, PM stores and dashboard build are
+- `BAKE_DEPS=true` (`-baked`) — checkout, PM stores and Webapp build are
   inside the image (~2 GB). No egress needed; every node pulls and stores it.
 - `TOOLBOX=full` (`-tools`) — adds the cloud/IaC utility layers on top.
 
 Measured on the published tags: the slim image is **478 MB compressed** (`amd64`,
 456 MiB; `arm64` 446 MiB), against 1.93 GB for the baked one. Installing
 Hermes on an empty data volume takes about **5 minutes** (clone + uv sync + PM
-stores + dashboard build, ~2.6 GB on the volume); the next pod start does
+stores + Webapp build, ~2.6 GB on the volume); the next pod start does
 nothing and is ready in ~20 s, because every store is stamped with `uname -m`
 and the init container leaves a matching one alone.
 
@@ -345,18 +345,29 @@ Named profile credentials (one Secret per profile, `.env` key):
     kubectl -n hermes-agent create secret generic hermes-coder-env \
       --from-file=.env=/path/to/coder.env
 
-## Web dashboard
+## Webapp
 
-The dashboard SPA is built into the image (node 26 + pnpm 12 are build-only and
-deleted in the same layer) and lives at `hermes_cli/web_dist` in the checkout,
-with `HERMES_WEB_DIST` pointing at it. `hermes-run.sh` starts
-`hermes dashboard --host $HERMES_DASHBOARD_HOST --port $HERMES_DASHBOARD_PORT
---no-open --skip-build` next to the main Hermes process when `HERMES_DASHBOARD`
-is truthy; the chart sets those variables when `dashboard.enabled: true`.
+The browser workspace is the gateway's **Webapp**, not the standalone
+`hermes dashboard`: upstream deprecated the dashboard ("replaced by the gateway
+Webapp and Hermes Desktop") and `hermes serve` with it. There is no second
+process to babysit — `gateway run` binds one HTTP listener to `webapp.port`
+(9120) and mounts the renderer bundle named by `HERMES_WEBAPP_DIST`.
 
-Auth is Hermes' fail-closed gate: a non-loopback bind (0.0.0.0 in a pod)
-refuses to start without an auth provider. Put the credentials in the profile's
-existing Secret (they become pod env, which the dashboard reads):
+The bundle is built into the image (node 26 + pnpm 12 are build-only and deleted
+in the same layer) and lives at `apps/desktop/dist-webapp` in the checkout;
+`hermes-void.webappDist` points `HERMES_WEBAPP_DIST` there. A slim image builds
+it once in the `prepare` initContainer (`bootstrap.buildWebapp`).
+
+`webapp.enabled`, `webapp.host`, `webapp.port` and `webapp.public_url` are
+*config*, not env: the gateway reads them from its own home's `config.yaml` (the
+`default` profile), so the prepare initContainer writes them with
+`hermes config set` on every start — change the values file and the next upgrade
+carries it, no reseed. `publicUrl` is the origin the browser opens; behind a TLS
+proxy it is what the Host/Origin guard trusts and what the sign-in callback uses.
+
+Auth is Hermes' fail-closed gate: a non-loopback host or a `publicUrl` refuses
+to serve the Webapp without an auth provider. Put the credentials in the
+profile's existing Secret (they become pod env, which the gateway reads):
 
     kubectl -n hermes-agent create secret generic hermes-void-env \
         --from-literal=HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin \
@@ -365,21 +376,22 @@ existing Secret (they become pod env, which the dashboard reads):
         --from-literal=API_SERVER_KEY="$(head -c32 /dev/urandom | xxd -p -c64)"
 
 (or the OAuth variables for an internet-facing deploy — see the upstream
-web-dashboard docs). Without a provider the dashboard logs the refusal and
-exits; the gateway keeps serving.
+Webapp auth docs). Without a provider the gateway logs the refusal and keeps
+serving everything else; the Webapp listener stays off.
 
 ## How the Service is exposed
 
 The chart default is `service.type: ClusterIP`: the API (8642) and the
-dashboard (9119) are reachable only inside the cluster. `LoadBalancer` and
+Webapp (9120) are reachable only inside the cluster. `LoadBalancer` and
 `NodePort` are opt-in — on k3s `LoadBalancer` is answered by the built-in
 servicelb (klipper), which is also what a k3d port mapping targets. Use
 `ingress:` when you want HTTP routing rather than a raw load balancer, or
 `kubectl port-forward` for an occasional session.
 
-    dashboard:
+    webapp:
       enabled: true
-      port: 9119
+      port: 9120
+      publicUrl: https://hermes.example.com
     ingress:
       enabled: true
       className: traefik
@@ -389,17 +401,16 @@ servicelb (klipper), which is also what a k3d port mapping targets. Use
       api:
         enabled: true
         host: hermes-api.example.com
-      dashboard:
+      webapp:
         enabled: true
         host: hermes.example.com
 
-`ingress.api`/`ingress.dashboard` each emit one rule pointing at the
-`api-server` (8642) or `dashboard` (9119) port of the Service; the API rule
-only renders when `apiServer.enabled`, the dashboard rule only when
-`dashboard.enabled`. Leave a `host` empty for a catch-all rule (single rule
-only). For Gateway API use `httpRoute.parentRefs` plus the same `api`/`dashboard`
-blocks with `hostnames` and `pathPrefix` — one HTTPRoute per surface, both
-attached to the same parentRefs.
+`ingress.api`/`ingress.webapp` each emit one rule pointing at the `api-server`
+(8642) or `webapp` (9120) port of the Service; the API rule only renders when
+`apiServer.enabled`, the Webapp rule only when `webapp.enabled`. Leave a `host`
+empty for a catch-all rule (single rule only). For Gateway API use
+`httpRoute.parentRefs` plus the same `api`/`webapp` blocks with `hostnames` and
+`pathPrefix` — one HTTPRoute per surface, both attached to the same parentRefs.
 
 ## Reach it from another host
 
@@ -491,7 +502,7 @@ itself, so nothing has to reach into the cluster.
    replaces the whole `data` map and would drop the other keys.
 4. Watch the log for `Connected to Telegram (polling mode)`; then send the bot a
    message. `hermes gateway setup` inside the pod does the same interactively,
-   and the dashboard's **Messaging → Telegram → Create with QR** does it from
+   and the Webapp's **Messaging → Telegram → Create with QR** does it from
    your phone: it creates the bot, reads your user id, writes
    `TELEGRAM_BOT_TOKEN` / `TELEGRAM_ALLOWED_USERS` into the profile `.env` on the
    volume and restarts the gateway.
@@ -513,33 +524,32 @@ Three surfaces, from least to most work:
 
 - **Telegram** (above) — no client to install, no exposure. This is the one to
   start with.
-- **A browser** — the web dashboard is a normal web app. Enable it with
-  `dashboard.enabled: true` behind an ingress (`ingress.dashboard`) or a
-  port-forward, open it on the phone and sign in. Do not
-  `kubectl -n hermes-agent port-forward svc/hermes-hermes-void 9119:9119` from a
+- **A browser** — the Webapp is a normal web app. Enable it with
+  `webapp.enabled: true` behind an ingress (`ingress.webapp`) or a port-forward,
+  open it on the phone and sign in. Do not
+  `kubectl -n hermes-agent port-forward svc/hermes-hermes-void 9120:9120` from a
   laptop and expect the phone to reach it: forward to `0.0.0.0` only if you
-  really want the whole network on it, and remember the dashboard is a shell as
-  the pod's user.
+  really want the whole network on it, and remember the Webapp is a shell as the
+  pod's user.
 - **Hermes Mobile** — the official iOS/Android app
   ([App Store](https://apps.apple.com/us/app/hermes-agent-by-nous-research/id6807440627),
   [Google Play](https://play.google.com/store/apps/details?id=ai.nousresearch.hermes.mobile)).
   It works with a Nous-hosted agent, and it also connects to a Hermes **you**
   run — over home Wi-Fi, Tailscale, HTTPS or SSH. Chats it starts show up in this
-  install's dashboard under the `mobile` label, so the app is talking to the
-  dashboard listener, which means the dashboard has to exist, be reachable from
-  the phone and have a login:
+  install's Webapp under the `mobile` label, so the app is talking to the Webapp
+  listener, which means the Webapp has to exist, be reachable from the phone and
+  have a login:
 
-  1. `dashboard.enabled: true` (the pod then binds `0.0.0.0:9119`).
+  1. `webapp.enabled: true` (the gateway then binds `0.0.0.0:9120`).
   2. Credentials in the Secret — `HERMES_DASHBOARD_BASIC_AUTH_USERNAME`,
      `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD`, `HERMES_DASHBOARD_BASIC_AUTH_SECRET`
      (32+ random bytes; without it a new signing key is minted per boot and
      every login is lost at each restart). That is the login the app and the
-     dashboard both use.
-  3. Reachability: a Tailscale/LAN address, an SSH tunnel, or `ingress.dashboard`
-     with TLS. Behind an ingress the pod binds `0.0.0.0`, so the Host header
-     guard accepts the public hostname without extra configuration; only an
-     OAuth callback needs the public URL spelled out
-     (`dashboard.extraEnv: [{name: HERMES_DASHBOARD_PUBLIC_URL, value: https://hermes.example.com}]`).
+     Webapp both use.
+  3. Reachability: a Tailscale/LAN address, an SSH tunnel, or `ingress.webapp`
+     with TLS. Behind an ingress the pod binds `0.0.0.0` and `webapp.publicUrl`
+     names the origin the browser opens — the Host/Origin guard trusts it and
+     the sign-in callback is registered against it.
   4. Check the gate before blaming the app:
 
          curl -s https://hermes.example.com/api/status | jq '.auth_required, .auth_providers'
@@ -556,7 +566,7 @@ Three surfaces, from least to most work:
 **Do not put the password provider on the public internet.** Basic auth is a
 single shared credential with no MFA and no per-user accounts: use it on a
 LAN/VPN, or switch to the Nous Portal OAuth / a self-hosted OIDC provider for a
-dashboard exposed to the internet. Whoever is signed in can run commands as the
+Webapp exposed to the internet. Whoever is signed in can run commands as the
 pod's user.
 
 ## Notes on the Void base

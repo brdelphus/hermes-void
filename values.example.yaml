@@ -17,14 +17,14 @@ image:
 # writes the rest to <fullname>-config-live, a ConfigMap the pod owns.
 # Bootstrap of the Hermes checkout (see chart/values.yaml for the full comment).
 # A slim image (the default tag) carries no checkout: the prepare init container
-# clones it, installs the PM stores and builds the dashboard — HTTPS egress from
-# the pod, once per empty data volume.
+# clones it, installs the PM stores and builds the Webapp renderer — HTTPS egress
+# from the pod, once per empty data volume.
 bootstrap:
   repo: https://github.com/NousResearch/hermes-agent.git
   ref: v1.0.6
   uvExtras: [firecrawl, messaging, uvloop, mcp]
   pmExtras: [web, mcp, firecrawl]
-  buildDashboard: true
+  buildWebapp: true
   # Copy the skills built into the image (/opt/hermes/skills-seed) into every
   # profile's skills directory on each start. The image owns those names, so
   # they follow an image upgrade; the rest of the directory is untouched.
@@ -71,14 +71,14 @@ ollama:
   # storageClass: local-path-retain
 
 # How the Service is exposed. ClusterIP is the default: nothing outside the
-# cluster reaches the API or the dashboard. LoadBalancer / NodePort are a
+# cluster reaches the API or the webapp. LoadBalancer / NodePort are a
 # deliberate choice (k3s servicelb, a cloud LB, a bare-metal one).
 service:
   type: ClusterIP
   port: 8642
 
 # Ingress for both surfaces — separate hosts, or two paths on one host. The
-# dashboard rule is only rendered when `dashboard.enabled` is true, the API rule
+# webapp rule is only rendered when `webapp.enabled` is true, the API rule
 # only when `apiServer.enabled` is.
 ingress:
   enabled: false
@@ -89,7 +89,7 @@ ingress:
     enabled: true
     host: hermes-api.example.com
     path: /
-  dashboard:
+  webapp:
     enabled: true
     host: hermes.example.com
     path: /
@@ -148,21 +148,23 @@ apiServer:
   enabled: true
   port: 8642
 
-# Web dashboard, started with the gateway in the same container. The SPA is
-# compiled into the image and served with --skip-build. A non-loopback bind
-# engages Hermes' auth gate: the dashboard refuses to start unless the profile
-# Secret carries HERMES_DASHBOARD_BASIC_AUTH_USERNAME,
-# HERMES_DASHBOARD_BASIC_AUTH_PASSWORD and HERMES_DASHBOARD_BASIC_AUTH_SECRET
-# (or the OAuth variables).
-dashboard:
+# Webapp: the gateway's browser workspace, a listener on the gateway process
+# itself (no second container process). The renderer bundle is compiled into the
+# image / the data volume and named by HERMES_WEBAPP_DIST. A non-loopback host or
+# a publicUrl engages Hermes' sign-in gate: the gateway refuses to serve the
+# Webapp unless the profile Secret carries HERMES_DASHBOARD_BASIC_AUTH_USERNAME,
+# HERMES_DASHBOARD_BASIC_AUTH_PASSWORD and HERMES_DASHBOARD_BASIC_AUTH_SECRET (or
+# the OAuth variables).
+webapp:
   enabled: false
-  port: 9119
+  port: 9120
   host: 0.0.0.0
+  publicUrl: ""
   extraEnv: []
 
-# Ingress for the API and/or the dashboard. Point DNS at the ingress and put an
-# auth provider in front of the dashboard: Hermes' own gate still applies, but
-# this is an admin surface exposed to the browser.
+# Ingress for the API and/or the Webapp. Point DNS at the ingress and put an
+# auth provider in front of the Webapp: Hermes' own gate still applies, but this
+# is an admin surface exposed to the browser.
 ingress:
   enabled: false
   className: ""
@@ -175,7 +177,7 @@ ingress:
     enabled: true
     host: hermes-api.example.com
     path: /
-  dashboard:
+  webapp:
     enabled: true
     host: hermes.example.com
     path: /
@@ -191,7 +193,7 @@ httpRoute:
     enabled: true
     hostnames: [hermes-api.example.com]
     pathPrefix: /
-  dashboard:
+  webapp:
     enabled: true
     hostnames: [hermes.example.com]
     pathPrefix: /

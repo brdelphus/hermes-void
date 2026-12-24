@@ -184,23 +184,50 @@ data:
       echo "prepare: no hermes in $CHECKOUT/.venv — skipping pm stores" >&2
     fi
 
-    # Dashboard SPA. A baked image compiles it into the tree; a slim one has no
-    # node until the PM closure lands, so the build runs here, once per volume,
-    # with the node Hermes installed itself (a distro node is not accepted —
-    # the dashboard only trusts a build made by its own PM-managed node, so
-    # skipping this would rebuild on every start).
-    DIST="$CHECKOUT/src/hermes_cli/web_dist"
-    if [ "{{ .Values.bootstrap.buildDashboard }}" = "true" ] && [ ! -s "$DIST/index.html" ] && [ -x "$CHECKOUT/.venv/bin/python" ]; then
-      echo "prepare: building the dashboard SPA"
+    # Webapp renderer: the gateway's browser workspace (`hermes dashboard` is
+    # deprecated upstream and replaces nothing here). A baked image compiles it
+    # into the tree; a slim one has no node until the PM closure lands, so the
+    # build runs here, once per volume, with the node Hermes installed itself
+    # (the receipt is only trusted from the PM node — a distro node does not
+    # count, so skipping this would rebuild on every start).
+    DIST="$CHECKOUT/src/apps/desktop/dist-webapp"
+    if [ "{{ .Values.bootstrap.buildWebapp }}" = "true" ] && [ ! -s "$DIST/index.html" ] && [ -x "$CHECKOUT/.venv/bin/python" ]; then
+      echo "prepare: building the Webapp renderer"
       (
         cd "$CHECKOUT/src"
-        HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/python" -c 'import sys; from pathlib import Path; from hermes_cli.main_web_build import _build_web_ui; sys.exit(0 if _build_web_ui(Path(sys.argv[1]), fatal=True) else 1)' "$CHECKOUT/src/web"
-      ) || { echo "prepare: the dashboard build failed" >&2; exit 1; }
+        HERMES_HOME="$DATA" HOME="$DATA" "$CHECKOUT/.venv/bin/python" -c 'from pathlib import Path; from hermes_cli.source_build import build_source_webapp, source_build_env; build_source_webapp(Path.cwd(), env=source_build_env(explicit=True), explicit=True)'
+      ) || { echo "prepare: the Webapp build failed" >&2; exit 1; }
       test -s "$DIST/index.html"
       rm -rf "$CHECKOUT/src/node_modules" "$CHECKOUT/src/web/node_modules" \
-             "$CHECKOUT/src/ui-tui/node_modules" "$CHECKOUT/src/apps/"*/node_modules
-      echo "prepare: dashboard SPA built ($(du -sh "$DIST" | cut -f1))"
+             "$CHECKOUT/src/ui-tui/node_modules" "$CHECKOUT/src/apps/"*/node_modules \
+             "$CHECKOUT/src/.build"
+      echo "prepare: Webapp renderer built ($(du -sh "$DIST" | cut -f1))"
     fi
+
+    {{- if .Values.webapp.enabled }}
+    # Webapp: no env for it — the gateway reads webapp.* from its own home's
+    # config (the default profile is the gateway home), so the values are
+    # written here on every start: a changed value lands on the next upgrade
+    # without a reseed.
+    {{- if .Values.configPersistence.enabled }}
+    wapp_home="/config-seed/default"
+    {{- else }}
+    wapp_home="$DATA"
+    {{- end }}
+    if [ -x "$CHECKOUT/.venv/bin/hermes" ] && [ -s "$wapp_home/config.yaml" ]; then
+      wapp_set() {
+        HERMES_HOME="$wapp_home" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" config set "$1" "$2" \
+          || echo "prepare: could not set $1" >&2
+      }
+      wapp_set webapp.enabled true
+      wapp_set webapp.host {{ .Values.webapp.host }}
+      wapp_set webapp.port {{ .Values.webapp.port }}
+      {{- if .Values.webapp.publicUrl }}
+      wapp_set webapp.public_url {{ .Values.webapp.publicUrl }}
+      {{- end }}
+      echo "prepare: webapp enabled on {{ .Values.webapp.host }}:{{ .Values.webapp.port }}"
+    fi
+    {{- end }}
 
     {{- if .Values.hyMemory.enabled }}
     # Hermes memory provider. Two things have to be true before the gateway

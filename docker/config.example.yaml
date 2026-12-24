@@ -38,3 +38,14 @@ mcp_servers:
       - mcp
       - --slim
       - --stealth
+# Webapp: the gateway's browser workspace. It is a listener on the gateway
+# process itself, not a second daemon — the standalone `hermes dashboard` is
+# deprecated upstream. A non-loopback host or a public_url engages the sign-in
+# gate; the auth provider comes from HERMES_DASHBOARD_BASIC_AUTH_* in .env.
+# trusted_proxies (the list of proxy CIDRs the Host/Origin guard accepts) lives
+# in the `dashboard` block, the same one the standalone dashboard used.
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+  public_url: http://localhost:9120

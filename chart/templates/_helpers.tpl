@@ -144,6 +144,16 @@ Args: dict "root" $ "name" <profile>
 {{- end -}}
 
 {{/*
+Webapp renderer bundle: the path HERMES_WEBAPP_DIST names. It lives inside the
+checkout on the data volume — the same tree the prepare initContainer builds
+into — so the gateway serves it as a packaged bundle and never tries to build
+one in the pod.
+*/}}
+{{- define "hermes-void.webappDist" -}}
+/opt/data/hermes/src/apps/desktop/dist-webapp
+{{- end -}}
+
+{{/*
 Secret name that holds a profile's .env: the external one if declared, else the
 chart-managed one when inline env is set, else empty.
 Args: dict "root" $ "name" <profile> "profile" <profile values>

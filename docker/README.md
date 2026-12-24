@@ -13,7 +13,7 @@ for it, and the self-hosted **Firecrawl** stack for web extraction.
     docker compose up -d
 
 First start takes a while: `prepare` clones the pinned Hermes ref into the
-volume, syncs the venv, installs the PM stores and builds the dashboard SPA
+volume, syncs the venv, installs the PM stores and builds the Webapp renderer
 (about 5 minutes, ~2.6 GB), the Hy-Memory sidecar builds its venv, and Ollama
 pulls the embedding model. Every later start skips all of it — the markers on the
 volume say the work is done.
@@ -22,11 +22,11 @@ volume say the work is done.
     docker compose logs -f prepare
     docker compose logs -f hermes
 
-The api_server listens on `127.0.0.1:8642` and the web dashboard on
-`127.0.0.1:9119` (`HERMES_BIND` changes the interface, `HERMES_API_PORT` /
-`HERMES_DASHBOARD_PORT` the host-side ports). Keep the loopback bind: the
-api_server is authenticated by `API_SERVER_KEY` (Bearer) and the dashboard by
-`HERMES_DASHBOARD_BASIC_AUTH_*` — which is a login form served at `/login`, not
+The api_server listens on `127.0.0.1:8642` and the Webapp on `127.0.0.1:9120`
+(`HERMES_BIND` changes the interface, `HERMES_API_PORT` / `HERMES_WEBAPP_PORT`
+the host-side ports). Keep the loopback bind: the api_server is authenticated by
+`API_SERVER_KEY` (Bearer) and the Webapp by `HERMES_DASHBOARD_BASIC_AUTH_*` —
+which is a login form served at `/login`, not
 an HTTP Basic header. Neither should face a public network on its own; put a
 reverse proxy in front if you need that.
 
@@ -47,29 +47,29 @@ already in `config.example.yaml`. Use a token no other gateway polls, or both
 fight over `getUpdates`.
 
 **Hermes Mobile** (iOS/Android) connects to a Hermes you run over home Wi-Fi,
-Tailscale, HTTPS or SSH, and its chats land in this install's dashboard under
-the `mobile` label — so what it needs is the dashboard listener reachable from
-the phone, with the login set. The stack already sets
+Tailscale, HTTPS or SSH, and its chats land in this install's Webapp under the
+`mobile` label — so what it needs is the Webapp listener reachable from the
+phone, with the login set. The stack already sets
 `HERMES_DASHBOARD_BASIC_AUTH_*` from `.env`; the blocker is the bind:
 `HERMES_BIND=127.0.0.1` means only this host can reach it. Either tunnel
-(`ssh -L 9119:127.0.0.1:9119 host`), or set `HERMES_BIND` to the tailnet/LAN
+(`ssh -L 9120:127.0.0.1:9120 host`), or set `HERMES_BIND` to the tailnet/LAN
 address. Only do that on a network you trust: the password provider is one
 shared credential, and anyone signed in runs commands as the container's user.
 
-The web dashboard is also just a web app — open it in the phone browser instead
-of installing anything.
+The Webapp is also just a web app — open it in the phone browser instead of
+installing anything.
 
 ## What runs
 
 - **prepare** — runs once to completion. Clones `HERMES_REF` (default `v1.0.6`)
   into `/opt/data/hermes`, `uv sync`s the venv, installs the PM stores
-  (tool closure + extras), builds the dashboard SPA, installs the skills the
+  (tool closure + extras), builds the Webapp renderer, installs the skills the
   image ships (`skills/` in this repo → `/opt/data/skills`) and wires the
   `hy_memory` memory provider. It is the chart's `prepare` initContainer in
   plain shell; a second run on a bootstrapped volume is a no-op.
-- **hermes** — the gateway (`gateway run`) plus the dashboard, supervised by
-  `hermes-run.sh` in the same container. Data, config and skills all live on the
-  `hermes-data` volume.
+- **hermes** — the gateway (`gateway run`), which also serves the Webapp on its
+  own listener; `hermes-run.sh` execs it and forwards signals. Data, config and
+  skills all live on the `hermes-data` volume.
 - **hy-memory** — the recall service. `network_mode: service:hermes`, so it
   binds `127.0.0.1:19527` inside the gateway's namespace: no port, no
   authentication surface. Its venv is provisioned once on the data volume.

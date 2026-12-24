@@ -19,8 +19,8 @@ x-restart: &restart unless-stopped
 
 services:
   # Bootstraps the data volume: clones the pinned Hermes ref into
-  # /opt/data/hermes, syncs the venv, installs the PM stores, builds the
-  # dashboard SPA, installs the bundled skills and wires the hy_memory plugin.
+  # /opt/data/hermes, syncs the venv, installs the PM stores, builds the Webapp
+  # renderer, installs the bundled skills and wires the hy_memory plugin.
   # It runs to completion before the gateway starts, and is a no-op afterwards.
   prepare:
     image: *image
@@ -49,9 +49,9 @@ services:
       HOME: /opt/data
       API_SERVER_HOST: 0.0.0.0
       API_SERVER_PORT: "8642"
-      HERMES_DASHBOARD: ${HERMES_DASHBOARD:-1}
-      HERMES_DASHBOARD_HOST: 0.0.0.0
-      HERMES_DASHBOARD_PORT: "9119"
+      # Renderer bundle for the gateway's Webapp listener (webapp.* lives in
+      # config.yaml, not in env).
+      HERMES_WEBAPP_DIST: /opt/data/hermes/src/apps/desktop/dist-webapp
       # Hy-Memory sidecar: it shares this container's network namespace, so it
       # answers on loopback and is never published anywhere.
       HY_MEMORY_URL: http://127.0.0.1:19527
@@ -67,7 +67,7 @@ services:
       - hermes-data:/opt/data
     ports:
       - "${HERMES_BIND:-127.0.0.1}:${HERMES_API_PORT:-8642}:8642"              # api_server
-      - "${HERMES_BIND:-127.0.0.1}:${HERMES_DASHBOARD_PORT:-9119}:9119"        # web dashboard
+      - "${HERMES_BIND:-127.0.0.1}:${HERMES_WEBAPP_PORT:-9120}:9120"          # webapp
     restart: *restart
 
   # Sidecar: the Hy-Memory service has no authentication, so it binds 127.0.0.1

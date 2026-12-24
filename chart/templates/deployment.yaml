@@ -95,16 +95,13 @@ spec:
               value: {{ .Values.apiServer.corsOrigins | quote }}
             {{- end }}
             {{- end }}
-            {{- if .Values.dashboard.enabled }}
-            # hermes-run starts `hermes dashboard --skip-build` alongside the
-            # main process when HERMES_DASHBOARD is truthy.
-            - name: HERMES_DASHBOARD
-              value: "1"
-            - name: HERMES_DASHBOARD_HOST
-              value: {{ .Values.dashboard.host | quote }}
-            - name: HERMES_DASHBOARD_PORT
-              value: {{ .Values.dashboard.port | quote }}
-            {{- with .Values.dashboard.extraEnv }}
+            {{- if .Values.webapp.enabled }}
+            # The Webapp runs on the gateway's own listener: webapp.* comes from
+            # the profile config (the prepare initContainer writes it) and this
+            # env names the renderer bundle, so nothing builds one in the pod.
+            - name: HERMES_WEBAPP_DIST
+              value: {{ include "hermes-void.webappDist" . | quote }}
+            {{- with .Values.webapp.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- end }}
@@ -154,9 +151,9 @@ spec:
               containerPort: {{ .Values.apiServer.port }}
               protocol: TCP
             {{- end }}
-            {{- if .Values.dashboard.enabled }}
-            - name: dashboard
-              containerPort: {{ .Values.dashboard.port }}
+            {{- if .Values.webapp.enabled }}
+            - name: webapp
+              containerPort: {{ .Values.webapp.port }}
               protocol: TCP
             {{- end }}
           {{- with .Values.securityContext }}
@@ -181,10 +178,10 @@ spec:
             httpGet:
               path: /health
               port: api-server
-            {{- else if .Values.dashboard.enabled }}
+            {{- else if .Values.webapp.enabled }}
             httpGet:
               path: /api/health
-              port: dashboard
+              port: webapp
             {{- else }}
             exec:
               command: ["/bin/sh", "-c", "hermes --version >/dev/null"]
