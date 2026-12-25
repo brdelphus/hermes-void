@@ -288,6 +288,9 @@ voice:
   sttProvider: local
   # local faster-whisper weights: tiny | base | small | medium | large-v3 | turbo
   sttModel: base
+  # Whisper language hint (pt for Portuguese). Empty leaves the upstream default
+  # ("en"), which makes a Portuguese recording come back in English.
+  sttLanguage: pt
   ttsProvider: edge
 
 service:

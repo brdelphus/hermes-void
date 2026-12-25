@@ -257,6 +257,9 @@ data:
       vvoice_set stt.provider {{ .Values.voice.sttProvider }}
       {{- if eq .Values.voice.sttProvider "local" }}
       vvoice_set stt.local.model {{ .Values.voice.sttModel }}
+      {{- with .Values.voice.sttLanguage }}
+      vvoice_set stt.local.language {{ . }}
+      {{- end }}
       {{- end }}
       vvoice_set tts.provider {{ .Values.voice.ttsProvider }}
       echo "prepare: voice {{ .Values.voice.mode }} (stt={{ .Values.voice.sttProvider }}/{{ .Values.voice.sttModel }}, tts={{ .Values.voice.ttsProvider }})"

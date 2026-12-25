@@ -172,6 +172,7 @@ voice:
   mode: chained          # chained | auto | gpt-live | grok-live | gemini-live | elevenlabs-live
   sttProvider: local
   sttModel: base         # tiny | base | small | medium | large-v3 | turbo
+  sttLanguage: pt        # empty = upstream default ("en")
   ttsProvider: edge
 
 # Ingress for the API and/or the Webapp. Point DNS at the ingress and put an
