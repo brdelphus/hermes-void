@@ -162,6 +162,18 @@ webapp:
   publicUrl: ""
   extraEnv: []
 
+# Voice: you speak and the agent answers out loud. `chained` needs no vendor
+# credential — local faster-whisper for the STT, edge-tts for the TTS (both
+# free) and the model the gateway already uses as the brain. The full-duplex
+# engines (gpt-live, grok-live, gemini-live, elevenlabs-live) each need their
+# own key in the profile Secret; `auto` picks the first that resolves.
+voice:
+  enabled: false
+  mode: chained          # chained | auto | gpt-live | grok-live | gemini-live | elevenlabs-live
+  sttProvider: local
+  sttModel: base         # tiny | base | small | medium | large-v3 | turbo
+  ttsProvider: edge
+
 # Ingress for the API and/or the Webapp. Point DNS at the ingress and put an
 # auth provider in front of the Webapp: Hermes' own gate still applies, but this
 # is an admin surface exposed to the browser.

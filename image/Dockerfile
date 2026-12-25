@@ -226,10 +226,10 @@ RUN set -eux; \
     mkdir -p /opt/data/hermes; \
     git clone --depth 1 --branch "${HERMES_REF}" "${HERMES_REPO}" /opt/data/hermes/src; \
     cd /opt/data/hermes/src; \
-    uv sync --frozen --no-dev --link-mode=copy --extra firecrawl --extra messaging --extra uvloop --extra mcp; \
+    uv sync --frozen --no-dev --link-mode=copy --extra firecrawl --extra messaging --extra uvloop --extra mcp --extra stt-whisper; \
     rm -rf /opt/uv-cache; \
     HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --tools-only; \
-    HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --extra web --extra mcp; \
+    HERMES_HOME=/opt/data PATH=/opt/data/hermes/.venv/bin:${PATH} hermes pm install --extra web --extra mcp --extra stt-whisper --extra edge-tts; \
     mkdir -p /opt/hermes; \
     mv /opt/data/hermes /opt/hermes/seed; \
     uname -m > /opt/hermes/seed/ARCH; \
@@ -277,6 +277,19 @@ RUN set -eux; \
         /opt/hermes/seed/src/node_modules /opt/hermes/seed/src/web/node_modules \
         /opt/hermes/seed/src/ui-tui/node_modules /opt/hermes/seed/src/apps/*/node_modules \
         /root/.local/share/pnpm /root/.cache /root/.npm;
+
+# Whisper weights for the free voice loop (local STT on the chained mode). The
+# model is fetched once here into /opt/hermes/seed-hf, which the init container
+# copies to <data>/.cache/huggingface: without it the first spoken sentence in
+# the app would stall on a ~150 MB Hugging Face Hub download inside the pod. A
+# slim image has no seed and downloads on the first transcription instead.
+ARG WHISPER_MODEL=base
+RUN set -eux; \
+    test -d /opt/hermes/seed/src || exit 0; \
+    mkdir -p /opt/hermes/seed-hf; \
+    HF_HOME=/opt/hermes/seed-hf /opt/hermes/seed/.venv/bin/python -c \
+      "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL}')"; \
+    du -sh /opt/hermes/seed-hf;
 
 COPY entrypoint.sh /usr/local/bin/hermes-entrypoint
 COPY hermes-run.sh /usr/local/bin/hermes-run

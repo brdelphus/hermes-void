@@ -204,6 +204,16 @@ data:
       echo "prepare: Webapp renderer built ($(du -sh "$DIST" | cut -f1))"
     fi
 
+    # Whisper weights for the free (chained) voice loop: a baked image carries
+    # them in /opt/hermes/seed-hf and they are copied to the HF cache the
+    # faster-whisper path reads ($HOME/.cache/huggingface, HOME=$DATA). A slim
+    # image ships nothing and the model downloads on the first transcription.
+    if [ -d /opt/hermes/seed-hf ] && [ ! -d "$DATA/.cache/huggingface/hub" ]; then
+      mkdir -p "$DATA/.cache"
+      cp -a /opt/hermes/seed-hf "$DATA/.cache/huggingface"
+      echo "prepare: seeded the whisper model cache ($(du -sh "$DATA/.cache/huggingface" | cut -f1))"
+    fi
+
     {{- if .Values.webapp.enabled }}
     # Webapp: no env for it — the gateway reads webapp.* from its own home's
     # config (the default profile is the gateway home), so the values are
@@ -226,6 +236,30 @@ data:
       wapp_set webapp.public_url {{ .Values.webapp.publicUrl }}
       {{- end }}
       echo "prepare: webapp enabled on {{ .Values.webapp.host }}:{{ .Values.webapp.port }}"
+    fi
+    {{- end }}
+
+    {{- if .Values.voice.enabled }}
+    # Voice: the gateway reads voice.*/stt.*/tts.* from its own home's config,
+    # so the values are written here on every start — a changed value lands on
+    # the next upgrade without a reseed (same pattern as webapp.*).
+    {{- if .Values.configPersistence.enabled }}
+    vvoice_home="/config-seed/default"
+    {{- else }}
+    vvoice_home="$DATA"
+    {{- end }}
+    if [ -x "$CHECKOUT/.venv/bin/hermes" ] && [ -s "$vvoice_home/config.yaml" ]; then
+      vvoice_set() {
+        HERMES_HOME="$vvoice_home" HOME="$DATA" "$CHECKOUT/.venv/bin/hermes" config set "$1" "$2" \
+          || echo "prepare: could not set $1" >&2
+      }
+      vvoice_set voice.voice_chat_mode {{ .Values.voice.mode }}
+      vvoice_set stt.provider {{ .Values.voice.sttProvider }}
+      {{- if eq .Values.voice.sttProvider "local" }}
+      vvoice_set stt.local.model {{ .Values.voice.sttModel }}
+      {{- end }}
+      vvoice_set tts.provider {{ .Values.voice.ttsProvider }}
+      echo "prepare: voice {{ .Values.voice.mode }} (stt={{ .Values.voice.sttProvider }}/{{ .Values.voice.sttModel }}, tts={{ .Values.voice.ttsProvider }})"
     fi
     {{- end }}
 

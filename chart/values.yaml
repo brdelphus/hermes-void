@@ -58,6 +58,12 @@ bootstrap:
     - web
     - mcp
     - firecrawl
+    # Free voice loop (see the `voice:` block below): faster-whisper is the
+    # local STT provider and edge-tts the TTS one. The agent process boots from
+    # the PM environment, so both have to be here or the first spoken sentence
+    # is answered with "STT provider unavailable".
+    - stt-whisper
+    - edge-tts
   buildWebapp: true
   # Skills built into the image (/opt/hermes/skills-seed, the repo's skills/
   # tree). Copied into every profile's skills directory on each start, so the
@@ -251,6 +257,38 @@ webapp:
   # Extra env for the container only (rarely needed: credentials go in the
   # existing Secret).
   extraEnv: []
+
+# Voice: the "live mode" of the Hermes Mobile/Desktop apps — you speak and the
+# agent answers out loud. Upstream has two shapes:
+#
+#   chained      STT → the normal gateway turn → TTS. No vendor realtime
+#                credential: local faster-whisper for the STT and edge-tts for
+#                the TTS (both free, no key), with whatever model the gateway
+#                already uses as the brain. A few seconds slower than the
+#                full-duplex engines and it cannot be interrupted mid-answer.
+#   gpt-live / grok-live / gemini-live / elevenlabs-live
+#                one full-duplex speech-to-speech vendor model holds the
+#                conversation ("the mouth"), Hermes stays "the brain". Each
+#                needs its own credential in the profile's existing Secret:
+#                OPENAI_API_KEY (or a ChatGPT sign-in), XAI_API_KEY,
+#                GEMINI_API_KEY / GOOGLE_API_KEY, ELEVENLABS_API_KEY. `auto`
+#                picks the first of them that resolves and falls back to
+#                chained.
+#
+# `enabled` writes the four config keys on every start (same pattern as
+# webapp.*): voice.voice_chat_mode, stt.provider, stt.local.model, tts.provider.
+# The extras that carry faster-whisper and edge-tts live in bootstrap.pmExtras;
+# the whisper weights are baked into a baked image (/opt/hermes/seed-hf) and the
+# init container copies them to <data>/.cache/huggingface — a slim image
+# downloads the model on the first transcription instead.
+voice:
+  enabled: false
+  # chained | auto | gpt-live | grok-live | gemini-live | elevenlabs-live
+  mode: chained
+  sttProvider: local
+  # local faster-whisper weights: tiny | base | small | medium | large-v3 | turbo
+  sttModel: base
+  ttsProvider: edge
 
 service:
   type: ClusterIP
