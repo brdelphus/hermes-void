@@ -281,9 +281,14 @@ RUN set -eux; \
 # Whisper weights for the free voice loop (local STT on the chained mode). The
 # model is fetched once here into /opt/hermes/seed-hf, which the init container
 # copies to <data>/.cache/huggingface: without it the first spoken sentence in
-# the app would stall on a ~150 MB Hugging Face Hub download inside the pod. A
-# slim image has no seed and downloads on the first transcription instead.
-ARG WHISPER_MODEL=base
+# the app would stall on a Hugging Face Hub download inside the pod. A slim
+# image has no seed and downloads on the first transcription instead.
+#
+# `small` (461 MB) and not `base`: base turns Portuguese into gibberish — "Oi,
+# tudo bem? Como vai?" came back as "oito da bem, cor vai" — while small
+# transcribes it verbatim. Bump to `medium` only if the node has the CPU to
+# spare; the model loads in RAM per process.
+ARG WHISPER_MODEL=small
 RUN set -eux; \
     test -d /opt/hermes/seed/src || exit 0; \
     mkdir -p /opt/hermes/seed-hf; \
@@ -293,7 +298,9 @@ RUN set -eux; \
 
 COPY entrypoint.sh /usr/local/bin/hermes-entrypoint
 COPY hermes-run.sh /usr/local/bin/hermes-run
-RUN chmod 0755 /usr/local/bin/hermes-entrypoint /usr/local/bin/hermes-run && mkdir -p /opt/data
+COPY hermes-transcribe.sh /usr/local/bin/hermes-transcribe
+RUN chmod 0755 /usr/local/bin/hermes-entrypoint /usr/local/bin/hermes-run \
+        /usr/local/bin/hermes-transcribe && mkdir -p /opt/data
 
 ARG AWSCLI_VERSION=2.44.2
 RUN set -eux; \

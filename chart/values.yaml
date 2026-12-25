@@ -287,7 +287,8 @@ voice:
   mode: chained
   sttProvider: local
   # local faster-whisper weights: tiny | base | small | medium | large-v3 | turbo
-  sttModel: base
+  # `small` matches the baked image (/opt/hermes/seed-hf): base mangles pt-BR.
+  sttModel: small
   # Whisper language hint (pt for Portuguese). Empty leaves the upstream default
   # ("en"), which makes a Portuguese recording come back in English.
   sttLanguage: pt
