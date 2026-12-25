@@ -171,7 +171,7 @@ voice:
   enabled: false
   mode: chained          # chained | auto | gpt-live | grok-live | gemini-live | elevenlabs-live
   sttProvider: local
-  sttModel: base         # tiny | base | small | medium | large-v3 | turbo
+  sttModel: small        # tiny | base | small | medium | large-v3 | turbo (base mangles pt-BR)
   sttLanguage: pt        # empty = upstream default ("en")
   ttsProvider: edge
 
